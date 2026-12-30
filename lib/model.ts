@@ -17,7 +17,8 @@ export type Expense=Base & {
 export type Payment=Base & Transfer & {kind:"payment",status:"pending"|"confirmed"|"cancelled"|"requested"}
 export type Entry=Expense|Payment
 export type Preferences={people?:string[], split?:"Equal"|"Shares"|"Percent",weights?:Record<string,string>}
-export type Overview={trips:Trip[]}
+export type TripSummary=Trip & {spent:number,budget:number}
+export type Overview={trips:TripSummary[]}
 export type State=Overview & {
   trip:Trip, me:Person & {budget:number,preferences:Preferences}, members:Person[],
   invites:{id:string,expires:number}[], groups:Group[], entries:Entry[],

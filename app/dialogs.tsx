@@ -92,7 +92,7 @@ export function DialogBody({dialog:d}:{dialog:Dialog}){
     case "Sign in":return <div className="form"><LockKeyhole/><h3>{d.code?"You’ve been invited to a trip":"Start your own trip"}</h3><p>Sign in with ChatGPT to save expenses, invite friends and share bills across devices. The sample stays separate.</p><a href={accountLink} target="_top" className="primary"><LogIn size={17}/>Sign in with ChatGPT</a></div>
     case "New trip":case "Join trip":case "Trip settings":return <TripForm mode={d.title} code={d.code}/>
     case "Switch trip":return <div className="form">
-      {s.trips.map(t=><button className="personRow" key={t.id} onClick={()=>selectTrip(t.id)}><span>{t.name}<small>{guest?"Sample trip":t.currency}</small></span>{t.id===s.trip.id&&<Check size={17}/>}</button>)}
+      {s.trips.map(t=><button className="personRow" key={t.id} onClick={()=>selectTrip(t.id)}><span>{t.name}<small>{guest?"Sample trip":money(t.spent)+" spent"+(t.budget?" · "+money(t.budget-t.spent)+" left":"")}</small></span>{t.id===s.trip.id&&<Check size={17}/>}</button>)}
       <div className="actions"><button className="primary" onClick={()=>open("New trip")}><Plus size={16}/>New trip</button><button className="outline" onClick={()=>open("Join trip")}><Link2 size={16}/>Join trip</button></div></div>
     case "My budget":return <form className="form" onSubmit={ev=>save({action:"budget",budget:fields(ev).budget||"0"})}>
       <BudgetInput value={s.me.budget}/><p>Your share counts toward this budget even when a friend pays. Repaying them won’t count it twice.</p>

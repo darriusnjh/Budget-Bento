@@ -1,6 +1,6 @@
 import {z} from "zod"
 import {calculate, check, limit, minor, nextDate, repeats, splits} from "../lib/ledger.ts"
-import {categories, parties, personalLedger, today, type Entry, type Expense, type Group, type Person, type State, type Trip} from "../lib/model.ts"
+import {categories, parties, personalLedger, today, type Entry, type Expense, type Group, type Person, type State, type TripSummary} from "../lib/model.ts"
 import {currencies, quote} from "../lib/rates.ts"
 
 const uuid=z.string().uuid()
@@ -48,9 +48,16 @@ async function update(db:D1Database,trip:string,e:Entry){
     .bind(JSON.stringify(e),trip,e.id,e.version).run()
   check(meta.changes,stale)
 }
-function insert(db:D1Database,trip:string,e:Entry){
-  return db.prepare("INSERT INTO entries(id,trip,data,version) VALUES (?,?,?,1)")
+async function insert(db:D1Database,trip:string,e:Entry){
+  const {meta}=await db.prepare("INSERT INTO entries(id,trip,data,version) VALUES (?,?,?,1) ON CONFLICT(id) DO NOTHING")
     .bind(e.id,trip,JSON.stringify(e)).run()
+  if(meta.changes)return
+  const prior=await entry(db,trip,e.id,e.author)
+  check(prior.author===e.author && !prior.deleted && prior.kind===e.kind,denied)
+  if(prior.kind==="expense" && e.kind==="expense")
+    check(JSON.stringify(prior.draft)===JSON.stringify(e.draft),stale)
+  else if(prior.kind==="payment" && e.kind==="payment")
+    check(prior.total===e.total && prior.from===e.from && prior.to===e.to,stale)
 }
 
 // Materialize each due occurrence just once, even if two devices open the trip together.
@@ -79,8 +86,12 @@ async function ledger(db:D1Database,trip:string):Promise<Entry[]>{
 }
 
 export async function snapshot(db:D1Database,account:string,selected?:string){
-  const trips=(await db.prepare("SELECT t.* FROM trips t JOIN members m ON t.id=m.trip WHERE m.account=? ORDER BY m.rowid DESC")
-    .bind(account).all<Trip>()).results
+  const trips=(await db.prepare(`SELECT t.*,m.budget,
+      COALESCE(SUM(CASE WHEN NOT COALESCE(json_extract(e.data,'$.deleted'),0)
+        THEN json_extract(e.data,'$.shares."'||m.id||'"') END),0) as spent
+    FROM trips t JOIN members m ON t.id=m.trip LEFT JOIN entries e ON e.trip=t.id
+    WHERE m.account=? GROUP BY t.id ORDER BY m.rowid DESC`)
+    .bind(account).all<TripSummary>()).results
   const trip=selected?trips.find(t=>t.id===selected):trips[0]
   if(!trip){check(!selected,denied);return {trips}}
   const id=trip.id
@@ -89,8 +100,9 @@ export async function snapshot(db:D1Database,account:string,selected?:string){
   const invites=me.id===trip.owner?(await db.prepare("SELECT id,expires FROM members WHERE trip=? AND account IS NULL AND expires>?")
     .bind(id,now()).all<{id:string,expires:number}>()).results:[]
   const groups=(await db.prepare("SELECT id,name,parent FROM groups WHERE trip=? ORDER BY rowid").bind(id).all<Group>()).results
-  return {trips,trip,me:{...me,preferences:JSON.parse(me.preferences)},members,invites,groups,
-    ...personalLedger(await ledger(db,id),me.id)} satisfies State
+  const mine=personalLedger(await ledger(db,id),me.id)
+  trip.spent=mine.spent
+  return {trips,trip,me:{...me,preferences:JSON.parse(me.preferences)},members,invites,groups,...mine} satisfies State
 }
 
 export async function receiptKey(db:D1Database,account:string,trip:string,id:string){
@@ -103,7 +115,7 @@ export async function receiptKey(db:D1Database,account:string,trip:string,id:str
 export async function mutate(db:D1Database,account:string,input:unknown):Promise<Result>{
   const data=z.record(z.unknown()).parse(input)
   const action=required.parse(data.action)
-  const id=crypto.randomUUID()
+  const id=data.requestId && ["expense","payment","request"].includes(action)?uuid.parse(data.requestId):crypto.randomUUID()
   if(action==="create"){
     const {name,start,end,currency}=settings.parse(data)
     const owner=crypto.randomUUID()

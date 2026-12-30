@@ -98,10 +98,11 @@ export default function Dashboard({signed,display,accountLink}:Props){
   const [error,setError]=useState(""),[toast,setToast]=useState(""),[invite,setInvite]=useState("")
   const seq=useRef(0)
   const working=useRef(false)
+  const requestId=useRef("")
   function close(){setDialog(null);setError("");setInvite("");sessionStorage.removeItem("bento-join")}
   function go(key:Tab){close();setTab(key);window.scrollTo({top:0})}
   function open(title:ModalName,params:Omit<Dialog,"title">={}){
-    setInvite("");setError("")
+    setInvite("");setError("");requestId.current=crypto.randomUUID()
     if(guest&&["New trip","Join trip","Trip settings","Record payment","Request payment"].includes(title))title="Sign in"
     setDialog({title,...params})
   }
@@ -155,7 +156,7 @@ export default function Dashboard({signed,display,accountLink}:Props){
       }
       if(file&&file.size>5242880)throw Error("Receipts must be 5 MB or less.")
       const post=(body:Command)=>api<{trip:string,id?:string,code?:string}>("",{method:"POST",headers:{"Content-Type":"application/json","X-Bento":"1"},body:JSON.stringify({trip:s?.trip.id,...body})})
-      const result=await post(cmd)
+      const result=await post({...cmd,requestId:requestId.current})
       written=true
       let notice=""
       if(file){

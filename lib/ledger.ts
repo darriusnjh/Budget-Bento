@@ -77,10 +77,14 @@ export function calculate(s:Split){
     parts=map(people,id=>value(weights[id]||"0"))
     check(sum(parts)===original && Object.values(parts).every(n=>n>0),"Exact shares must add up to the bill.")
   } else if(split==="Adjust"){
-    const extra=map(people,id=>value(weights[id]||"0"))
+    const extra=map(people,id=>{
+      const adjustment=weights[id]||"0"
+      return adjustment.startsWith("-")?-value(adjustment.slice(1)):value(adjustment)
+    })
     const rest=original-sum(extra)
     check(rest>=0,"Extras cannot exceed the bill.")
     parts=map(people,id=>rest+extra[id]*people.length)
+    check(Object.values(parts).every(n=>n>=0),"An adjustment makes a share negative.")
   } else if(split==="Items"){
     // Allocate item subtotals at higher precision before distributing tax, tip or discounts.
     parts=map(people,()=>0)

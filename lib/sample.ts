@@ -29,5 +29,6 @@ export function sample():State{
     return {id:String(i+1),version:1,kind:"expense",date,author:payer,draft,...calculate(draft),
       history:[{time:Date.parse(date)+36000000-i*60000,action:"Added expense",by:payer}]}
   })
-  return {trip,trips:[trip],members,groups,me:{...members[0],budget:250000,preferences:{}},invites:[],...personalLedger(rows,"a")}
+  const ledger=personalLedger(rows,"a")
+  return {trip,trips:[{...trip,budget:250000,spent:ledger.spent}],members,groups,me:{...members[0],budget:250000,preferences:{}},invites:[],...ledger}
 }
