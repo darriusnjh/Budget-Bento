@@ -187,3 +187,12 @@ test("requests can be marked sent only by the debtor, then confirmed by the cred
   assert.equal((await view("owner")).net,0)
   assert.equal((await view("second")).net,0)
 })
+
+test("optional PayPal.Me requests are restricted to the two parties and validated as handles",async()=>{
+  const {send,view,b}=await setup()
+  const payment={to:b,amount:"7.50",paypal:"Travels123"}
+  await assert.rejects(send("owner","request",{...payment,paypal:"https://untrusted.example/"}))
+  await send("owner","request",payment)
+  assert.equal((await view("second")).entries[0].paypal,"Travels123")
+  assert.deepEqual((await view("other")).entries,[])
+})
