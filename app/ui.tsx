@@ -84,7 +84,8 @@ export function groupName(s: State, id: string) {
   const g = s.groups.find((x) => x.id === id)
   return g?.parent ? s.groups.find((x) => x.id === g.parent)?.name + " / " + g.name : (g?.name ?? "")
 }
-export const bannerUrl = (trip: Trip) => "/api?trip=" + trip.id + "&banner=" + trip.banner
+export const bannerUrl = (target: Trip | Expedition) =>
+  "/api?" + ("owner" in target ? "trip" : "expedition") + "=" + target.id + "&banner=" + target.banner
 export function TripThumb({ trip }: { trip: Trip }) {
   return isPhoto(trip.banner) ? (
     <img className="thumb" alt="" src={bannerUrl(trip)} />

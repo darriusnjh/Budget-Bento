@@ -70,11 +70,11 @@ function Budget({ expedition }: { expedition?: Expedition }) {
   const { s, open } = useApp()
   const { budget: limit, spent } = expedition ?? s.trip
   const remaining = limit - spent
-  const photo = !expedition && isPhoto(s.trip.banner)
-  const edit = () => (expedition ? open("Edit expedition", { id: expedition.id }) : open("My budget"))
+  const banner = expedition ? (expedition.banner ?? "alpine") : tripBanner(s.trip)
+  const photo = isPhoto(banner)
   return (
-    <section className={"budget " + (expedition ? "alpine" : photo ? "customPhoto" : tripBanner(s.trip))}>
-      {photo && <img alt="" className="bannerPhoto" src={bannerUrl(s.trip)} />}
+    <section className={"budget " + (photo ? "customPhoto" : banner)}>
+      {photo && <img alt="" className="bannerPhoto" src={bannerUrl(expedition ?? s.trip)} />}
       {!expedition && s.trip.owner === s.me.id && (
         <button
           type="button"
@@ -87,9 +87,15 @@ function Budget({ expedition }: { expedition?: Expedition }) {
         </button>
       )}
       <div className="budgetText">
-        <button className="inline edit" onClick={edit}>
-          <Wallet size={18} /> {expedition ? "My expedition budget" : "My trip budget"} <Pencil size={15} />
-        </button>
+        {expedition ? (
+          <span className="inline budgetLabel">
+            <Wallet size={18} /> My expedition budget
+          </span>
+        ) : (
+          <button className="inline budgetLabel" onClick={() => open("My budget")}>
+            <Wallet size={18} /> My trip budget <Pencil size={15} />
+          </button>
+        )}
         {limit > 0 ? (
           <>
             <div className="big">
@@ -110,9 +116,13 @@ function Budget({ expedition }: { expedition?: Expedition }) {
               <strong>{money(spent)}</strong>
               <span>spent</span>
             </div>
-            <button className="outline" onClick={edit}>
-              Set a budget
-            </button>
+            {expedition ? (
+              <span className="budgetLabels">No spending limit</span>
+            ) : (
+              <button className="outline" onClick={() => open("My budget")}>
+                Set a budget
+              </button>
+            )}
           </>
         )}
       </div>
@@ -200,9 +210,7 @@ export function Expeditions() {
         {!trips.length && expedition && (
           <Empty>
             <h3>No trips yet</h3>
-            <button className="outline" onClick={() => open("Edit expedition", { id: expedition.id })}>
-              Choose existing trips
-            </button>
+            <p>Use Edit expedition to include trips you’ve already created or joined.</p>
           </Empty>
         )}
         {trips.map((t) => {

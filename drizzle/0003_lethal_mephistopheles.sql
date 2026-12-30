@@ -1,0 +1,1 @@
+ALTER TABLE `expeditions` ADD `banner` text;

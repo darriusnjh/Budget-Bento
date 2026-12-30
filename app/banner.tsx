@@ -1,13 +1,14 @@
 "use client"
 import { useEffect, useRef, useState } from "react"
 import { Check, ImagePlus, RotateCcw } from "lucide-react"
-import { banners, type Banner, type Trip } from "@/lib/model"
+import { banners, type Banner, type Expedition, type Trip } from "@/lib/model"
 import { center, cropRect, isPhoto, pan, type Crop } from "@/lib/banner"
 import { jpeg, preparePhoto } from "./photos"
 import { bannerUrl } from "./ui"
 
 export type Edit = { source: Blob; bitmap: ImageBitmap; crop: Crop }
-export type Choice = Exclude<Trip["banner"], undefined> | Edit
+type Choice = Expedition["banner"] | Edit
+type Kind = "Trip" | "Expedition"
 const labels: Record<Banner, string> = {
   japan: "Japan",
   coast: "Coast",
@@ -35,7 +36,7 @@ export async function bannerFiles(edit: Edit) {
   return form
 }
 
-function CropEditor({ edit, change }: { edit: Edit; change: (value: Choice) => void }) {
+function CropEditor({ kind, edit, change }: { kind: Kind; edit: Edit; change: (value: Choice) => void }) {
   const { bitmap, crop } = edit
   const preview = useRef<HTMLCanvasElement>(null)
   const start = useRef<{ x: number; y: number; crop: Crop } | undefined>(undefined)
@@ -68,7 +69,7 @@ function CropEditor({ edit, change }: { edit: Edit; change: (value: Choice) => v
         ref={preview}
         width="1080"
         height="360"
-        aria-label="Trip banner crop preview"
+        aria-label={kind + " banner crop preview"}
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return
           start.current = { x: e.clientX, y: e.clientY, crop }
@@ -102,19 +103,48 @@ function CropEditor({ edit, change }: { edit: Edit; change: (value: Choice) => v
       {slider("zoom", "Zoom")}
       {slider("x", "Horizontal", area.width >= bitmap.width)}
       {slider("y", "Vertical", area.height >= bitmap.height)}
-      <small>Zoom in to move further. Only the cropped area is shared with your trip.</small>
+      <small>
+        Zoom in to move further.{" "}
+        {kind === "Trip" ? "Only the cropped area is shared with your trip." : "Only you can see this photo."}
+      </small>
     </div>
   )
 }
 
-export default function BannerPicker({
-  trip,
+export function useBannerPicker(kind: Kind, target: Trip | Expedition | undefined, busy: boolean) {
+  const [value, change] = useState<Choice>(target?.banner ?? null)
+  const [pending, setPending] = useState(false)
+  const disabled = pending || busy
+  return {
+    disabled,
+    fields: {
+      banner: value === null || (typeof value === "string" && !isPhoto(value)) ? value : undefined,
+      expectedBanner: target?.banner,
+      photo: typeof value === "object" && value ? value : undefined,
+    },
+    picker: (
+      <BannerPicker
+        kind={kind}
+        target={target}
+        value={value}
+        change={change}
+        pending={disabled}
+        setPending={setPending}
+      />
+    ),
+  }
+}
+
+function BannerPicker({
+  kind,
+  target,
   value,
   change,
   pending,
   setPending,
 }: {
-  trip?: Trip
+  kind: Kind
+  target?: Trip | Expedition
   value: Choice
   change: (value: Choice) => void
   pending: boolean
@@ -124,7 +154,7 @@ export default function BannerPicker({
   const edit = typeof value === "object" ? value : null
   const bitmap = edit?.bitmap
   useEffect(() => () => bitmap?.close(), [bitmap])
-  const saved = !!trip && isPhoto(trip.banner) && trip.banner === value
+  const saved = !!target && isPhoto(target.banner) && target.banner === value
   const custom = !!edit || saved
   async function choose(file?: File) {
     setError("")
@@ -134,8 +164,8 @@ export default function BannerPicker({
         crop = center
       if (file) source = await preparePhoto(file, "banner")
       else {
-        const response = await fetch(bannerUrl(trip!) + "&source=1", { cache: "no-store" })
-        if (!response.ok) throw Error("Couldn’t reopen this photo. Refresh the trip and try again.")
+        const response = await fetch(bannerUrl(target!) + "&source=1", { cache: "no-store" })
+        if (!response.ok) throw Error("Couldn’t reopen this photo. Refresh and try again.")
         source = await response.blob()
         crop = JSON.parse(response.headers.get("X-Bento-Crop")!)
       }
@@ -166,11 +196,17 @@ export default function BannerPicker({
   )
   return (
     <fieldset className="bannerField" disabled={pending}>
-      <legend>Trip banner</legend>
+      <legend>{kind} banner</legend>
       {edit ? (
-        <CropEditor edit={edit} change={change} />
+        <CropEditor kind={kind} edit={edit} change={change} />
       ) : (
-        saved && <img className="currentBanner" alt="Current trip banner" src={bannerUrl(trip)} />
+        saved && (
+          <img
+            className="currentBanner"
+            alt={"Current " + kind.toLowerCase() + " banner"}
+            src={bannerUrl(target)}
+          />
+        )
       )}
       <div className="actions">
         <label className="outline photoPicker">
@@ -197,7 +233,7 @@ export default function BannerPicker({
             type="button"
             onClick={() => {
               setError("")
-              change(edit ? (trip?.banner ?? null) : null)
+              change(edit ? (target?.banner ?? null) : null)
             }}
           >
             {edit ? "Cancel crop" : "Remove photo"}

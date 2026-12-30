@@ -34,7 +34,6 @@ const settings = z
     start: date.or(z.literal("")),
     end: date.or(z.literal("")),
     currency,
-    banner: z.enum(banners).nullable().optional(),
   })
   .refine((d) => !d.end || !d.start || d.start <= d.end, "Check your trip dates.")
 const draftSchema = z.object({
@@ -248,7 +247,9 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
   for (const e of mine.entries) if (e.kind === "expense" && !visible.has(e.draft.group)) e.draft.group = ""
   trip.spent = mine.spent
   const { results: expeditions } = await db
-    .prepare("SELECT id,name,budget,version,0 AS spent FROM expeditions WHERE account=? ORDER BY rowid DESC")
+    .prepare(
+      "SELECT id,name,budget,banner,version,0 AS spent FROM expeditions WHERE account=? ORDER BY rowid DESC",
+    )
     .bind(account)
     .all<Expedition>()
   const byId = new Map(expeditions.map((e) => [e.id, e]))
@@ -295,15 +296,20 @@ export async function bannerKey(
   trip: string,
   ref: string,
   original: boolean,
+  expedition: string | null,
 ) {
-  const row = await db
-    .prepare(
-      `SELECT t.owner,m.id,t.banner FROM members m JOIN trips t ON t.id=m.trip
-    WHERE m.trip=? AND m.account=?`,
-    )
-    .bind(trip, account)
-    .first<{ id: string; owner: string; banner: string | null }>()
-  check(row && isPhoto(ref) && row.banner === ref && (!original || row.owner === row.id), denied)
+  check(isPhoto(ref) && !(trip && expedition), denied)
+  const visible = expedition
+    ? db
+        .prepare("SELECT 1 FROM expeditions WHERE id=? AND account=? AND banner=?")
+        .bind(expedition, account, ref)
+    : db
+        .prepare(
+          `SELECT 1 FROM members m JOIN trips t ON t.id=m.trip
+        WHERE m.trip=? AND m.account=? AND t.banner=? AND (?=0 OR t.owner=m.id)`,
+        )
+        .bind(trip, account, ref, Number(original))
+  check(await visible.first(), denied)
   return bannerKeys(ref)[original ? 1 : 0]
 }
 
@@ -348,7 +354,23 @@ export async function mutate(
     data.requestId && ["expense", "payment", "request"].includes(action)
       ? uuid.parse(data.requestId)
       : crypto.randomUUID()
-  check(!files || action === "create" || action === "settings", denied)
+  check(!files || action === "create" || action === "settings" || action === "expedition", denied)
+  async function saveBanner(prior: string | null, save: (next: string | null) => Promise<void>) {
+    const banner = z.enum(banners).nullable().optional().parse(data.banner)
+    if (data.expectedBanner !== undefined || (isPhoto(prior) && (files || banner !== undefined)))
+      check(data.expectedBanner === prior, stale)
+    const next = files ? "photo-" + crypto.randomUUID() : banner === undefined ? prior : banner
+    const replace = isPhoto(prior) && prior !== next
+    if ((files || replace) && !bucket) throw Error("Missing storage")
+    try {
+      if (files) await stageBanner(bucket!, files, next!, data.crop)
+      await save(next)
+    } catch (error) {
+      if (files) await bucket!.delete(bannerKeys(next!))
+      throw error
+    }
+    if (replace) await bucket!.delete(bannerKeys(prior))
+  }
   let expedition: string | null = null
   if ((action === "create" || action === "join") && data.expedition) {
     expedition = uuid.parse(data.expedition)
@@ -373,7 +395,7 @@ export async function mutate(
     return db.batch(statements)
   }
   if (action === "create" || action === "settings") {
-    const { name, start, end, currency, banner } = settings.parse(data)
+    const { name, start, end, currency } = settings.parse(data)
     const create = action === "create",
       trip = create ? id : uuid.parse(data.trip)
     const current = create
@@ -389,37 +411,33 @@ export async function mutate(
       current && (create || data.expectedMember === undefined || data.expectedMember === current.owner),
       denied,
     )
-    const prior = current.banner
-    if (!create && (data.expectedBanner !== undefined || (isPhoto(prior) && (files || banner !== undefined))))
-      check(data.expectedBanner === prior, stale)
-    const next = files ? "photo-" + crypto.randomUUID() : banner === undefined ? prior : banner
-    const replace = isPhoto(prior) && next !== prior
-    if ((files || replace) && !bucket) throw Error("Missing storage")
-    const statements = create
-      ? [
-          db
-            .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
-            .bind(trip, current.owner, name, start, end, currency, next),
-          db
-            .prepare("INSERT INTO members(id,account,trip,name,budget,expedition) VALUES (?,?,?,?,?,?)")
-            .bind(current.owner, account, trip, display.parse(data.display), budget(data.budget), expedition),
-        ]
-      : [
-          db
-            .prepare(
-              "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=? WHERE id=? AND owner=? AND banner IS ?",
-            )
-            .bind(name, start, end, currency, next, trip, current.owner, prior),
-        ]
-    try {
-      if (files) await stageBanner(bucket!, files, next!, data.crop)
+    await saveBanner(current.banner, async (next) => {
+      const statements = create
+        ? [
+            db
+              .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
+              .bind(trip, current.owner, name, start, end, currency, next),
+            db
+              .prepare("INSERT INTO members(id,account,trip,name,budget,expedition) VALUES (?,?,?,?,?,?)")
+              .bind(
+                current.owner,
+                account,
+                trip,
+                display.parse(data.display),
+                budget(data.budget),
+                expedition,
+              ),
+          ]
+        : [
+            db
+              .prepare(
+                "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=? WHERE id=? AND owner=? AND banner IS ?",
+              )
+              .bind(name, start, end, currency, next, trip, current.owner, current.banner),
+          ]
       const [write] = await writeTrip(current.owner, statements)
       check(write.meta.changes, stale)
-    } catch (error) {
-      if (files) await bucket!.delete(bannerKeys(next!))
-      throw error
-    }
-    if (replace) await bucket!.delete(bannerKeys(prior))
+    })
     return { trip }
   }
   if (action === "join") {
@@ -488,18 +506,27 @@ export async function mutate(
       .run()
     return { trip }
   }
-  if (action === "removeExpedition") {
-    const { meta } = await db
-      .prepare("DELETE FROM expeditions WHERE account=? AND id=? AND version=?")
-      .bind(account, uuid.parse(data.id), z.number().int().parse(data.version))
-      .run()
-    check(meta.changes, stale)
-    return { trip }
-  }
-  if (action === "expedition") {
-    const creating = data.id === undefined
+  if (action === "expedition" || action === "removeExpedition") {
+    const creating = action === "expedition" && data.id === undefined
     const key = creating ? id : uuid.parse(data.id)
     const version = creating ? 1 : z.number().int().parse(data.version)
+    const current = creating
+      ? { banner: null }
+      : await db
+          .prepare("SELECT banner FROM expeditions WHERE id=? AND account=? AND version=?")
+          .bind(key, account, version)
+          .first<{ banner: string | null }>()
+    check(current, stale)
+    if (action === "removeExpedition") {
+      if (isPhoto(current.banner) && !bucket) throw Error("Missing storage")
+      const { meta } = await db
+        .prepare("DELETE FROM expeditions WHERE account=? AND id=? AND version=?")
+        .bind(account, key, version)
+        .run()
+      check(meta.changes, stale)
+      if (isPhoto(current.banner)) await bucket!.delete(bannerKeys(current.banner))
+      return { trip }
+    }
     const label = name.parse(data.name),
       cap = budget(data.budget)
     const selected = z.array(uuid).parse(data.trips)
@@ -517,40 +544,42 @@ export async function mutate(
       moved.every((t) => moves[t.trip] === t.expedition),
       stale,
     )
-    const save = creating
-      ? db
-          .prepare("INSERT INTO expeditions(id,account,name,budget) VALUES(?,?,?,?)")
-          .bind(key, account, label, cap)
-      : db
-          .prepare(
-            "UPDATE expeditions SET name=?,budget=?,version=version+1 WHERE id=? AND account=? AND version=?",
-          )
-          .bind(label, cap, key, account, version)
-    // Guard the whole move with the destination revision, then advance it last on edits.
-    const assign = db
-      .prepare(
-        `
+    await saveBanner(current.banner, async (next) => {
+      const save = creating
+        ? db
+            .prepare("INSERT INTO expeditions(id,account,name,budget,banner) VALUES(?,?,?,?,?)")
+            .bind(key, account, label, cap, next)
+        : db
+            .prepare(
+              "UPDATE expeditions SET name=?,budget=?,banner=?,version=version+1 WHERE id=? AND account=? AND version=?",
+            )
+            .bind(label, cap, next, key, account, version)
+      // Guard the whole move with the destination revision, then advance it last on edits.
+      const assign = db
+        .prepare(
+          `
       WITH chosen AS (SELECT value FROM json_each(?))
       UPDATE members SET expedition=CASE WHEN trip IN chosen THEN ? END
       WHERE account=? AND (expedition=? OR trip IN chosen)
         AND EXISTS(SELECT 1 FROM expeditions WHERE id=? AND account=? AND version=?)`,
-      )
-      .bind(ids, key, account, key, key, account, version)
-    const changes = [assign]
-    if (moved.length)
-      changes.unshift(
-        db
-          .prepare(
-            `
+        )
+        .bind(ids, key, account, key, key, account, version)
+      const changes = [assign]
+      if (moved.length)
+        changes.unshift(
+          db
+            .prepare(
+              `
       UPDATE expeditions SET version=version+1 WHERE account=? AND id IN (SELECT value FROM json_each(?))
       AND EXISTS(SELECT 1 FROM expeditions WHERE id=? AND account=? AND version=?)`,
-          )
-          .bind(account, JSON.stringify(moved.map((t) => t.expedition)), key, account, version),
-      )
-    if (creating) changes.unshift(save)
-    else changes.push(save)
-    const writes = await db.batch(changes)
-    check(writes[creating ? 0 : writes.length - 1].meta.changes, stale)
+            )
+            .bind(account, JSON.stringify(moved.map((t) => t.expedition)), key, account, version),
+        )
+      if (creating) changes.unshift(save)
+      else changes.push(save)
+      const writes = await db.batch(changes)
+      check(writes[creating ? 0 : writes.length - 1].meta.changes, stale)
+    })
     return { trip, id: key }
   }
   if (action === "budget") {

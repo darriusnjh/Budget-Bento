@@ -422,7 +422,7 @@ test("expeditions group existing and new trips using my saved SGD shares, even b
   assert.equal(current.expeditions.length, 1)
   assert.deepEqual(
     { ...current.expeditions[0] },
-    { id, name: "Exchange semester", budget: 250005, version: 2, spent: 8850 },
+    { id, name: "Exchange semester", budget: 250005, version: 2, spent: 8850, banner: null },
   )
   assert.equal(current.trips.find((t) => t.id === trip).spent, 5850)
   assert.equal(current.trips.find((t) => t.id === portugal.trip).expedition, id)
@@ -493,4 +493,21 @@ test("editing, moving and removing expedition groups never changes the trip, its
   assert.equal(saved.me.budget, 50000)
   assert.equal(saved.spent, 1500)
   assert.equal(saved.entries.length, 1)
+})
+
+test("expedition banners are private, allowlisted and independent of shared trip artwork", async () => {
+  const { trip, send, view } = await setup()
+  const data = { name: "Nordic summer", budget: "1500", trips: [trip] }
+  const { id } = await send("second", "expedition", { ...data, banner: "nordic" })
+  const mine = async () => (await view("second")).expeditions[0]
+  assert.equal((await mine()).banner, "nordic")
+  assert.doesNotMatch(JSON.stringify(await view("owner")), /nordic/)
+  for (const banner of ["unknown", "photo-" + crypto.randomUUID(), "https://example.test/photo.jpg"])
+    await assert.rejects(send("second", "expedition", { ...data, id, version: 1, banner }))
+  await assert.rejects(send("owner", "expedition", { ...data, id, version: 1, banner: "coast" }))
+  await send("second", "expedition", { ...data, id, version: 1, banner: "islands" })
+  assert.equal((await mine()).banner, "islands")
+  assert.equal((await view("second")).trip.banner, null)
+  await send("second", "expedition", { ...data, id, version: 2, banner: null })
+  assert.equal((await mine()).banner, null)
 })

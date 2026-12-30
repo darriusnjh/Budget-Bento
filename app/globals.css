@@ -355,7 +355,8 @@ aside > .logo {
   --cream: #ffdaa1;
 }
 .thumb {
-  width: 35px;
+  object-fit: cover;
+  width: 36px;
   height: 36px;
   border-radius: 8px;
   background: var(--art) 77% center/cover;
@@ -551,17 +552,17 @@ main > * {
   min-width: 385px;
   max-width: 500px;
 }
-.edit {
+.budgetLabel {
   font-size: 0.96rem;
   font-weight: 560;
   gap: 8px;
   color: #514537;
 }
-.edit svg:last-child {
+.budgetLabel svg + svg {
   color: #806c58;
   margin-left: 3px;
 }
-.edit:hover {
+button.budgetLabel:hover {
   color: var(--red);
 }
 .big {
@@ -1067,7 +1068,7 @@ details > summary {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.personRow span:not(.avatar) {
+.personRow span:not(.avatar, .thumb) {
   flex: 1;
 }
 .personRow span b,
@@ -1548,7 +1549,7 @@ td:first-child {
     gap: 6px;
     margin-top: 7px;
   }
-  .edit {
+  .budgetLabel {
     font-size: 0.89rem;
   }
   .big {
@@ -1718,8 +1719,8 @@ td:first-child {
 [data-theme="dark"] .budget .track {
   background: #526072;
 }
-[data-theme="dark"] .edit,
-[data-theme="dark"] .edit svg:last-child,
+[data-theme="dark"] .budgetLabel,
+[data-theme="dark"] .budgetLabel svg + svg,
 [data-theme="dark"] .budgetLabels,
 [data-theme="dark"] .big span {
   color: #e0e7f1;
@@ -1900,72 +1901,49 @@ main.signIn {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 76px 20px;
+  background: var(--surface);
+  padding: 72px 24px;
   margin: 0;
 }
 .signIn .theme {
   position: absolute;
-  top: 22px;
-  right: 24px;
+  top: clamp(12px, 3vw, 24px);
+  right: clamp(14px, 3vw, 28px);
 }
-.signIn .panel {
-  width: min(100%, 448px);
-  overflow: hidden;
-  padding: 0;
-  border-radius: 24px;
+.signIn section {
+  width: min(100%, 340px);
   text-align: center;
-  box-shadow: 0 10px 42px #12233a0c;
 }
-.signInArt {
+.signIn img {
   display: block;
-  width: 100%;
-  height: auto;
-}
-.appMark {
-  display: block;
-  position: relative;
-  margin: -31px auto 0;
-  border: 5px solid var(--surface);
-  background: var(--surface);
-  border-radius: 20px;
-}
-.signInText {
-  padding: 13px clamp(22px, 7vw, 46px) 30px;
+  margin: 0 auto 20px;
 }
 .signIn h1 {
-  font-size: 1.95rem;
-  letter-spacing: -0.045em;
+  font-size: clamp(1.9rem, 7vw, 2.2rem);
+  letter-spacing: -0.05em;
 }
 .signIn p {
-  max-width: 290px;
-  margin: 11px auto 25px;
+  text-wrap: balance;
+  color: var(--secondary);
+  margin: 12px 0 30px;
   font-size: 1rem;
 }
 .signIn .primary {
+  color: var(--surface);
+  background: var(--ink);
   font-size: 1rem;
   min-height: 50px;
+  box-shadow: none;
+}
+.signIn .primary:hover {
+  background: color-mix(in srgb, var(--ink) 85%, var(--surface));
 }
 .signIn small {
   justify-content: center;
-  margin-top: 19px;
+  margin-top: 18px;
   gap: 6px;
 }
-@media (max-width: 440px) {
-  main.signIn {
-    padding-inline: 16px;
-  }
-  .signIn .theme {
-    top: 12px;
-    right: 14px;
-  }
-  .signIn h1 {
-    font-size: 1.8rem;
-  }
-}
 
-.thumb {
-  object-fit: cover;
-}
 .budget.customPhoto {
   display: flex;
   align-items: center;
@@ -2147,6 +2125,7 @@ main.signIn {
 .tripSummary:last-child {
   padding-bottom: 3px;
 }
+.personRow .thumb,
 .tripSummary .thumb {
   width: 72px;
   height: 52px;
@@ -2197,6 +2176,7 @@ main.signIn {
     grid-template-columns: 48px minmax(0, 1fr) minmax(0, 0.8fr);
     gap: 11px;
   }
+  .personRow .thumb,
   .tripSummary .thumb {
     width: 48px;
     height: 44px;

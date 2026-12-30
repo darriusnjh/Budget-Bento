@@ -6,7 +6,7 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 
 ## Start a trip
 
-1. Sign in with ChatGPT. The public page shows a dedicated dinner illustration and a sign-in button. If you open an invitation first, complete sign-in in the same tab to continue joining.
+1. Sign in with ChatGPT. The public page shows the app logo, a short introduction and a sign-in button. If you open an invitation first, complete sign-in in the same tab to continue joining.
 2. Choose **New trip**, select a banner, pick a default spending currency and enter your own SGD limit. Each member sets their own budget.
 3. In **Travellers**, create a separate invite link for each friend. Share privately. The first signed-in person to redeem the link gets the place. Links expire after seven days and the organiser can revoke unused links.
 4. Open **Itinerary** (under **More** on phones). Choose **Add stop**, then **Add outing** inside a stop. For example, group a museum visit under Madrid and file the entry tickets under that outing. Use **Who can see this?** when creating or editing either level.
@@ -17,7 +17,7 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 
 After creating or joining a trip, choose **Expeditions** in the sidebar, under **More** on a phone, or in **Switch trip**. Select **New expedition**, give it a name, set an optional overall SGD budget and tick the trips to include. You can also choose an expedition when creating or joining another trip.
 
-- The expedition is private to your account. Your friends can group the same trip differently. Each trip belongs to at most one of your expeditions. **Edit expedition** lets you rename it, change the budget, move trips or uncheck them. Removing an expedition keeps the trips, their budgets and all bills.
+- The expedition is private to your account. Your friends can group the same trip differently. Each trip belongs to at most one of your expeditions. Use **Edit expedition** to rename it, change the budget, choose a banner, move trips or uncheck them. Removing an expedition keeps the trips, their budgets and all bills.
 - The overall budget is independent of the individual trip budgets. Only your shares of expenses count against it, including amounts a friend paid for you. Refunds reduce spending. Payments and settlement plans stay with the trip.
 - The breakdown shows your dates, spending, budget and amount left or over for each trip. Select a trip to open it. The compass beside the expedition name above the trip title takes you back.
 
@@ -25,8 +25,8 @@ After creating or joining a trip, choose **Expeditions** in the sidebar, under *
 
 - A stop can be visible to everyone on the trip (including future members), **Only me**, or selected travellers including yourself. An outing can follow its stop's audience or be more private. Expand a stop or outing to see its audience. Its creator can use **Edit** to change the name or audience. The trip organiser manages legacy items created before this control existed.
 - Travellers who lose access to a stop also lose access to its outings. Anyone involved in a bill can still see it, even when its stop or outing is hidden. In that case it appears under **Trip essentials** with no hidden name or ID. Changing the audience never changes who pays, how much counts toward a budget, or who can see a bill.
-- The organiser can set a banner when creating a trip or via **Trip settings** and the picture button on the budget card. Choose one of eight illustrations, use **Auto** for Japan or Coast, or select **Upload photo**. The dinner artwork is exclusive to the sign-in page.
-- Choose a JPEG, PNG or WebP up to 12 MB. Drag inside the preview or use the zoom, horizontal and vertical controls to position the 3:1 crop. **Reset** centres the frame. Save changes to share just that crop with all trip members. Reopen **Adjust crop** to change the framing later. Replacing or removing the photo and saving deletes both stored copies of the previous photo.
+- The organiser can set a shared trip banner when creating a trip or via **Trip settings** and the picture button on the budget card. For a private expedition banner, use **New expedition** or **Edit expedition**. Both pickers offer eight presets and **Upload photo**. **Auto** uses the Alps for expeditions and Japan or Coast for trips.
+- Choose a JPEG, PNG or WebP up to 12 MB. Drag inside the preview or use the zoom, horizontal and vertical controls to position the 3:1 crop. **Reset** centres the frame. Trip members see just the crop. Your expedition photo stays private. Use **Adjust crop** to change the framing later. Replacing or removing the photo and saving deletes both stored copies of the previous photo.
 - The sun and moon button switches between light and dark. The initial setting follows the device and the browser remembers your choice.
 - Open **My profile** from your avatar, **Travellers**, or the mobile **More** menu. Choose a JPEG, PNG or WebP up to 12 MB and confirm the square preview. Only the resized 384 px JPEG uploads. The picture follows your account and is visible to fellow trip members. Use **Remove picture** and **Save initials** to clear it.
 
@@ -42,7 +42,7 @@ If you pay S$60 for three people equally, your budget falls by S$20 and you are 
 
 ## Saved data and offline use
 
-The hosted service saves expeditions, trips, memberships, budgets and ledger entries in its D1 database. Sign in with the same account to access them on another device. Each traveller needs a separate account and a one-time invitation. Private images use R2 storage. The browser removes photo metadata and resizes the banner source to at most 2,400 px on its longest side. Only the organiser can reopen that source. Other trip members receive a separate 1,800 × 600 px JPEG.
+The hosted service saves expeditions, trips, memberships, budgets and ledger entries in its D1 database. Sign in with the same account to access them on another device. Each traveller needs a separate account and a one-time invitation. Private images use R2 storage. The browser removes photo metadata and resizes the banner source to at most 2,400 px on its longest side. Only the trip organiser or the owner of a private expedition can reopen the respective source. Other trip members receive a separate 1,800 × 600 px JPEG for the trip.
 
 - Scan a clear English receipt using on-device [Tesseract.js](https://github.com/naptha/tesseract.js). Review the total, rows and assigned travellers. The selected receipt uploads on save. JPEG, PNG and WebP are accepted up to 5 MB.
 - **Expenses → Import transactions from CSV** reads a local CSV up to 1 MB. Choose rows individually and review the sign, currency and split. The source file stays in the browser. Supported columns include Date (YYYY-MM-DD), Description or Merchant, Amount (decimal point) and optional Currency. Mark refunds explicitly. **Reports → Export CSV** downloads your visible ledger.
@@ -58,10 +58,11 @@ npm run check
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_sleepy_lionheart.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_smiling_reavers.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_free_mariko_yashida.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_lethal_mephistopheles.sql
 npm run dev
 ```
 
-The three migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
+The four migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
 
 ## Tests and deployment
 

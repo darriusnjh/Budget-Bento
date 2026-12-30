@@ -48,30 +48,21 @@ export default function SignIn({ href }: { href: string }) {
   return (
     <main className="signIn">
       <ThemeSwitch />
-      <section className="panel">
-        <img
-          className="signInArt"
-          src="/sign-in-dinner.webp"
-          alt="A bento dinner overlooking Singapore’s waterfront"
-          width="1350"
-          height="450"
-        />
-        <img className="appMark" src="/favicon.svg" width="62" height="62" alt="" />
-        <div className="signInText">
-          <h1>Budget Bento</h1>
-          <p>
-            {invited
-              ? "You’ve been invited to a trip. Sign in to join your group."
-              : "Track your travel budget and split expenses with friends."}
-          </p>
-          <a href={href} target="_top" className="primary">
-            Sign in with ChatGPT
-          </a>
-          <small className="inline">
-            <LockKeyhole size={14} />
-            Trips are invite-only
-          </small>
-        </div>
+      <section aria-labelledby="signInTitle">
+        <img src="/favicon.svg" width="56" height="56" alt="" />
+        <h1 id="signInTitle">Budget Bento</h1>
+        <p>
+          {invited
+            ? "You’ve been invited to a trip. Sign in to join your group."
+            : "Plan your travel budget and split expenses with friends."}
+        </p>
+        <a href={href} target="_top" className="primary">
+          Sign in with ChatGPT
+        </a>
+        <small className="inline">
+          <LockKeyhole size={14} />
+          Trips are invite-only
+        </small>
       </section>
     </main>
   )

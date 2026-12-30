@@ -11,6 +11,7 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
 }
+const jsonLimit = 131072
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers })
 
 async function handle(request: Request) {
@@ -29,7 +30,7 @@ async function handle(request: Request) {
       if (params.has("rate")) return json(await quote(params.get("rate")!))
       if (!id && !avatar && !banner) return json(await snapshot(db, account, trip))
       const key = banner
-        ? await bannerKey(db, account, trip, banner, params.get("source") === "1")
+        ? await bannerKey(db, account, trip, banner, params.get("source") === "1", params.get("expedition"))
         : avatar
           ? await avatarKey(db, account, trip, avatar)
           : await receiptKey(db, account, trip, id!)
@@ -47,7 +48,7 @@ async function handle(request: Request) {
     }
     if (request.headers.get("X-Bento") !== "1" || request.headers.get("Sec-Fetch-Site") === "cross-site")
       return json({ error: "Use Budget Bento to make changes." }, 403)
-    const max = banner ? 6291456 : avatar ? 262144 : id ? 5242880 : 131072
+    const max = banner ? 6291456 : avatar ? 262144 : id ? 5242880 : jsonLimit
     check(Number(request.headers.get("Content-Length")) <= max, "Upload is too large.")
     const bytes = await request.arrayBuffer()
     check(bytes.byteLength <= max, "Upload is too large.")
@@ -61,7 +62,10 @@ async function handle(request: Request) {
         .formData()
         .catch(() => null)
       const data = form?.get("data")
-      check(form && typeof data === "string" && data.length <= 4096, "Invalid banner upload.")
+      check(
+        form && typeof data === "string" && new TextEncoder().encode(data).length <= jsonLimit,
+        "Invalid banner upload.",
+      )
       return json(await mutate(db, account, JSON.parse(data), env.BUCKET, form))
     }
     if (avatar) {

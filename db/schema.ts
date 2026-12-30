@@ -21,6 +21,7 @@ export const expeditions = sqliteTable(
     account: text().notNull(),
     name: text().notNull(),
     budget: integer().notNull(),
+    banner: text(),
     version: integer().notNull().default(1),
   },
   (t) => [index("account_expeditions").on(t.account)],

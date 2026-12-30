@@ -2,8 +2,7 @@
 import { useState, type FormEvent } from "react"
 import { Check, Compass, Copy, Link2, Plus, Send, UserPlus } from "lucide-react"
 import type { Entry } from "@/lib/model"
-import { isPhoto } from "@/lib/banner"
-import BannerPicker, { type Choice } from "./banner"
+import { useBannerPicker } from "./banner"
 import ProfileForm from "./profile"
 import {
   Avatar,
@@ -49,16 +48,13 @@ export function TripForm({
     joining = mode === "Join trip",
     trip = editing ? s.trip : undefined
   const [currency, set] = useState(trip?.currency ?? "SGD")
-  const [banner, setBanner] = useState<Choice>(trip?.banner ?? null)
-  const [pending, setPending] = useState(false)
+  const banner = useBannerPicker("Trip", trip, busy)
   function submit(e: FormEvent<HTMLFormElement>) {
     const data = fields(e)
-    if (pending || busy) return
+    if (banner.disabled) return
     save({
       ...data,
-      banner: banner === null || (typeof banner === "string" && !isPhoto(banner)) ? banner : undefined,
-      expectedBanner: trip?.banner,
-      photo: typeof banner === "object" && banner ? banner : undefined,
+      ...banner.fields,
       action: editing ? "settings" : joining ? "join" : "create",
       budget: data.budget || "0",
       code: String(data.code || "")
@@ -100,13 +96,7 @@ export function TripForm({
             Default spending currency
             <Currency value={currency} change={set} />
           </label>
-          <BannerPicker
-            trip={trip}
-            value={banner}
-            change={setBanner}
-            pending={pending || busy}
-            setPending={setPending}
-          />
+          {banner.picker}
         </>
       )}
       {!editing && (
@@ -137,7 +127,7 @@ export function TripForm({
           )}
         </>
       )}
-      <button className="primary" disabled={busy || pending}>
+      <button className="primary" disabled={banner.disabled}>
         {editing ? "Save changes" : joining ? "Join trip" : "Create trip"}
       </button>
     </form>
@@ -146,6 +136,7 @@ export function TripForm({
 function ExpeditionForm({ dialog }: { dialog: Dialog }) {
   const { s, save, busy, open, close } = useApp()
   const current = s.expeditions.find((e) => e.id === dialog.id)
+  const banner = useBannerPicker("Expedition", current, busy)
   if (dialog.title !== "New expedition" && !current) return <p>This expedition is no longer available.</p>
   if (dialog.title === "Remove expedition" && current)
     return (
@@ -170,11 +161,13 @@ function ExpeditionForm({ dialog }: { dialog: Dialog }) {
     )
   function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault()
+    if (banner.disabled) return
     const form = new FormData(ev.currentTarget)
     const trips = form.getAll("trips")
     const moves = s.trips.filter((t) => trips.includes(t.id) && t.expedition && t.expedition !== current?.id)
     save({
       action: "expedition",
+      ...banner.fields,
       id: current?.id,
       version: current?.version,
       name: form.get("name"),
@@ -196,6 +189,7 @@ function ExpeditionForm({ dialog }: { dialog: Dialog }) {
         />
       </label>
       <BudgetInput value={current?.budget} label="Overall budget in SGD" />
+      {banner.picker}
       <fieldset className="tripChoices">
         <legend>Trips to include</legend>
         {s.trips.map((t) => {
@@ -218,14 +212,14 @@ function ExpeditionForm({ dialog }: { dialog: Dialog }) {
         })}
       </fieldset>
       <small>Only you can see this grouping. Each trip can be in one of your expeditions.</small>
-      <button className="primary" disabled={busy}>
+      <button className="primary" disabled={banner.disabled}>
         {current ? "Save changes" : "Create expedition"}
       </button>
       {current && (
         <button
           type="button"
           className="text"
-          disabled={busy}
+          disabled={banner.disabled}
           onClick={() => open("Remove expedition", { id: current.id })}
         >
           Remove expedition
