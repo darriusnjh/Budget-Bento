@@ -4,7 +4,7 @@ export async function quote(currency:string,request=fetch){
   check(currencies.includes(currency) && currency!=="SGD","Choose a supported foreign currency.")
   try{
     const res=await request("https://api.frankfurter.dev/v2/rate/"+currency+"/SGD",{
-      signal:AbortSignal.timeout(6000),redirect:"error"
+      signal:AbortSignal.timeout(6000),redirect:"manual"
     })
     if(res.ok){
       const {base,quote,rate,date}=await res.json() as Record<string,unknown>
@@ -15,6 +15,6 @@ export async function quote(currency:string,request=fetch){
         return {rate:rate.toFixed(10).replace(/\.?0+$/,""),date}
       }
     }
-  }catch{ /* a manual rate remains available during network outages */ }
+  }catch{ /* A manual rate remains available during network outages. */ }
   throw new InputError("No recent quote available. Retry or enter your own rate.")
 }

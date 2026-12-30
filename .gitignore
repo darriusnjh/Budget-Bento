@@ -43,3 +43,6 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Recreated from pinned local OCR packages during dev and build
+/public/ocr/
