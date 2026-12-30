@@ -14,12 +14,25 @@ const trip = () =>
     .notNull()
     .references(() => trips.id)
 
+export const expeditions = sqliteTable(
+  "expeditions",
+  {
+    id: text().primaryKey(),
+    account: text().notNull(),
+    name: text().notNull(),
+    budget: integer().notNull(),
+    version: integer().notNull().default(1),
+  },
+  (t) => [index("account_expeditions").on(t.account)],
+)
+
 export const members = sqliteTable(
   "members",
   {
     id: text().primaryKey(),
     trip: trip(),
     account: text(),
+    expedition: text().references(() => expeditions.id, { onDelete: "set null" }),
     name: text().notNull(),
     budget: integer().notNull(),
     invite: text().unique(),

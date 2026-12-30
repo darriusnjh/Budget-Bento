@@ -382,3 +382,115 @@ test("trip banners are shared, allowlisted, and controlled by the organiser", as
   })
   assert.equal((await snapshot(db, "owner", trip)).trip.banner, "islands")
 })
+
+test("expeditions group existing and new trips using my saved SGD shares, even before opening each trip", async () => {
+  const { db, trip, send, view, post, draft, a, b, c } = await setup()
+  const { id } = await send("second", "expedition", {
+    name: "Exchange semester",
+    budget: "2500.05",
+    trips: [trip],
+  })
+  const portugal = await send("second", "create", {
+    ...settings,
+    name: "Portugal",
+    display: "Bo",
+    budget: "900",
+    expedition: id,
+  })
+  const outside = await send("second", "create", {
+    ...settings,
+    name: "Berlin",
+    display: "Bo",
+    budget: "400",
+  })
+  for (const { trip: destination } of [portugal, outside]) {
+    const { me } = await snapshot(db, "second", destination)
+    await send("second", "expense", {
+      trip: destination,
+      draft: { ...draft, people: [me.id], paid: { [me.id]: "20" } },
+    })
+  }
+  await post()
+  const payment = await send("second", "payment", { to: a, amount: "15" })
+  await send("owner", "confirm", { id: payment.id, version: 1 })
+  await post({ refund: true, people: [b], amount: "1", paid: { [b]: "1" } }, "second")
+  await post({ people: [a, c] })
+  const deleted = await post()
+  await send("owner", "delete", { id: deleted.id, version: 1 })
+  await post({ date: "2024-01-31", repeat: "Monthly", until: "2024-03-31" })
+  const current = await snapshot(db, "second", portugal.trip)
+  assert.equal(current.expeditions.length, 1)
+  assert.deepEqual(
+    { ...current.expeditions[0] },
+    { id, name: "Exchange semester", budget: 250005, version: 2, spent: 8850 },
+  )
+  assert.equal(current.trips.find((t) => t.id === trip).spent, 5850)
+  assert.equal(current.trips.find((t) => t.id === portugal.trip).expedition, id)
+  assert.equal(current.trips.find((t) => t.id === outside.trip).expedition, null)
+  assert.equal((await view("second")).spent, 5850)
+  assert.equal((await view("second")).expeditions[0].spent, 8850)
+  await assert.rejects(send("second", "removeExpedition", { id, version: 1 }), /changed on another device/)
+})
+
+test("only my account can see or change my expeditions, including on shared trips and invites", async () => {
+  const { db, trip, send, view } = await setup()
+  const data = { name: "Private route", budget: "865.31", trips: [trip] }
+  const { id } = await send("second", "expedition", data)
+  const unused = await send("owner", "invite")
+  await assert.rejects(
+    send("second", "join", { code: unused.code, display: "Bo", budget: "20", expedition: id }),
+  )
+  assert.equal((await view("second")).expeditions[0].version, 1)
+  const owner = await view("owner")
+  assert.deepEqual(owner.expeditions, [])
+  assert.equal(owner.trips[0].expedition, null)
+  assert.ok(!JSON.stringify(owner).includes(id))
+  assert.doesNotMatch(JSON.stringify(owner), /Private route|86531/)
+  await assert.rejects(send("owner", "expedition", { ...data, id, version: 1 }))
+  await assert.rejects(send("owner", "removeExpedition", { id, version: 1 }))
+  const newTrip = { ...settings, display: "Alex", budget: "500" }
+  await assert.rejects(send("owner", "create", { ...newTrip, expedition: id }))
+  const other = await send("owner", "create", newTrip)
+  await assert.rejects(send("second", "expedition", { ...data, id, version: 1, trips: [trip, other.trip] }))
+  const { code } = await send("owner", "invite", { trip: other.trip })
+  const join = { code, display: "Bo", budget: "50", expedition: id }
+  await assert.rejects(send("other", "join", join))
+  await send("second", "join", join)
+  assert.equal((await snapshot(db, "second", other.trip)).trips.filter((t) => t.expedition === id).length, 2)
+  assert.equal((await snapshot(db, "owner", other.trip)).trips[0].expedition, null)
+  await assert.rejects(send("second", "expedition", { ...data, id, version: 1 }), /changed on another device/)
+})
+
+test("editing, moving and removing expedition groups never changes the trip, its budget or its bills", async () => {
+  const { trip, send, view, post } = await setup()
+  await post()
+  const data = { name: "One", budget: "100", trips: [trip] }
+  for (const invalid of [{ name: " " }, { budget: "-3" }, { budget: "1.005" }, { trips: [trip, trip] }])
+    await assert.rejects(send("owner", "expedition", { ...data, ...invalid }))
+  const { id } = await send("owner", "expedition", data)
+  await send("owner", "expedition", { ...data, id, version: 1, name: "South", budget: "9.99" })
+  await assert.rejects(send("owner", "expedition", { ...data, id, version: 1, trips: [] }))
+  await assert.rejects(send("owner", "removeExpedition", { id, version: 1 }))
+  const state = await view("owner")
+  assert.equal(state.expeditions[0].budget, 999)
+  assert.equal(state.expeditions[0].spent, 1500)
+  assert.equal(state.expeditions[0].name, "South")
+  await assert.rejects(send("owner", "expedition", data), /changed on another device/)
+  const other = await send("owner", "expedition", {
+    ...data,
+    name: "Two",
+    budget: "0",
+    moves: { [trip]: id },
+  })
+  const moved = await view("owner")
+  assert.equal(moved.expeditions.find((e) => e.id === id).spent, 0)
+  assert.equal(moved.expeditions.find((e) => e.id === other.id).spent, 1500)
+  await assert.rejects(send("owner", "expedition", { ...data, id, version: 2 }), /changed on another device/)
+  await send("owner", "removeExpedition", { id: other.id, version: 1 })
+  const saved = await view("owner")
+  assert.equal(saved.expeditions.length, 1)
+  assert.equal(saved.trips[0].expedition, null)
+  assert.equal(saved.me.budget, 50000)
+  assert.equal(saved.spent, 1500)
+  assert.equal(saved.entries.length, 1)
+})

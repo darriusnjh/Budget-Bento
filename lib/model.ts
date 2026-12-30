@@ -79,10 +79,11 @@ export type Preferences = {
   split?: "Equal" | "Shares" | "Percent"
   weights?: Record<string, string>
 }
-export type TripSummary = Trip & { spent: number; budget: number }
-export type Overview = { trips: TripSummary[] }
+export type Expedition = Named & { budget: number; spent: number; version: number }
+export type TripSummary = Trip & { spent: number; budget: number; expedition: string | null }
+export type Overview = { trips: TripSummary[]; expeditions: Expedition[] }
 export type State = Overview & {
-  trip: Trip
+  trip: TripSummary
   me: Person & { budget: number; preferences: Preferences }
   members: Person[]
   invites: { id: string; expires: number }[]

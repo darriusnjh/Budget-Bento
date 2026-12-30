@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChartPie,
   ChevronsUpDown,
+  Compass,
   Ellipsis,
   LayoutGrid,
   Link2,
@@ -28,14 +29,14 @@ import {
   Logo,
   Modal,
   api,
-  shortDate,
+  tripDates,
   useApp,
   type Command,
   type Dialog,
   type ModalName,
   type Tab,
 } from "./ui"
-import { Activity, Expenses, Itinerary, Overview, Reports, Settle } from "./views"
+import { Activity, Expeditions, Expenses, Itinerary, Overview, Reports, Settle } from "./views"
 import { DialogBody, TripForm } from "./dialogs"
 
 const sections = {
@@ -50,6 +51,11 @@ function Nav() {
   const { tab, s, go, accountLink, open } = useApp()
   return (
     <>
+      <nav aria-label="Travel" className="travelNav">
+        <button aria-current={tab === "Expeditions" ? "page" : undefined} onClick={() => go("Expeditions")}>
+          <Compass /> Expeditions
+        </button>
+      </nav>
       <button className="switch" onClick={() => open("Switch trip")} aria-label="Switch trip">
         <TripThumb trip={s.trip} />
         <span>
@@ -59,7 +65,7 @@ function Nav() {
         <ChevronsUpDown size={17} />
       </button>
       <nav aria-label="Trip">
-        {(Object.keys(sections) as Tab[]).map((key) => {
+        {(Object.keys(sections) as (keyof typeof sections)[]).map((key) => {
           const Icon = sections[key][0]
           return (
             <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => go(key)}>
@@ -112,13 +118,64 @@ function Nav() {
   )
 }
 
+function TripHeader() {
+  const { s, open, tab, go, expedition } = useApp()
+  const when = tripDates(s.trip)
+  return (
+    <header className="top">
+      <div>
+        {tab === "Overview" && expedition && (
+          <button className="inline parentLink" onClick={() => go("Expeditions", expedition.id)}>
+            <Compass size={16} />
+            {expedition.name}
+          </button>
+        )}
+        <div className="headline">
+          <h1>{tab === "Overview" ? s.trip.name : tab}</h1>
+        </div>
+        <div className="meta">
+          {tab === "Overview" && when ? (
+            <span>
+              <CalendarDays size={16} />
+              {when}
+            </span>
+          ) : (
+            <button onClick={() => open("Switch trip")}>
+              {tab === "Overview" ? "Switch trip" : s.trip.name}
+            </button>
+          )}
+          <button onClick={() => open("Travellers")}>
+            <UsersRound size={16} />
+            {s.members.length} traveller{s.members.length !== 1 ? "s" : ""}
+          </button>
+        </div>
+      </div>
+      <div className="topRight">
+        <ThemeSwitch />
+        <button className="faces" onClick={() => open("Travellers")} aria-label="Travellers and invites">
+          {s.members.slice(0, 4).map((m) => (
+            <Avatar key={m.id} member={m} />
+          ))}
+          {s.members.length > 4 && <span className="avatar">+{s.members.length - 4}</span>}
+          {s.trip.owner === s.me.id && (
+            <span className="avatar addPerson">
+              <UserPlus size={16} />
+            </span>
+          )}
+        </button>
+        <button className="primary add" onClick={() => open("Add expense")}>
+          <Plus size={19} />
+          Add expense
+        </button>
+      </div>
+    </header>
+  )
+}
+
 function Workspace() {
-  const { s, open, tab, go } = useApp()
-  const { start, end, name } = s.trip
-  const Page = sections[tab][1]
-  const when = [shortDate(start, !end || start.slice(0, 4) !== end.slice(0, 4)), shortDate(end, true)]
-    .filter(Boolean)
-    .join(" – ")
+  const { open, tab, go } = useApp()
+  const Page = tab === "Expeditions" ? Expeditions : sections[tab][1]
+  const add = tab === "Expeditions" ? "New trip" : "Add expense"
   return (
     <>
       <aside>
@@ -133,47 +190,7 @@ function Workspace() {
             Switch trip
           </button>
         </div>
-        <header className="top">
-          <div>
-            <div className="headline">
-              <h1>{tab === "Overview" ? name : tab}</h1>
-            </div>
-            <div className="meta">
-              {tab === "Overview" && when ? (
-                <span>
-                  <CalendarDays size={16} />
-                  {when}
-                </span>
-              ) : (
-                <button onClick={() => open("Switch trip")}>
-                  {tab === "Overview" ? "Switch trip" : name}
-                </button>
-              )}
-              <button onClick={() => open("Travellers")}>
-                <UsersRound size={16} />
-                {s.members.length} traveller{s.members.length !== 1 ? "s" : ""}
-              </button>
-            </div>
-          </div>
-          <div className="topRight">
-            <ThemeSwitch />
-            <button className="faces" onClick={() => open("Travellers")} aria-label="Travellers and invites">
-              {s.members.slice(0, 4).map((m) => (
-                <Avatar key={m.id} member={m} />
-              ))}
-              {s.members.length > 4 && <span className="avatar">+{s.members.length - 4}</span>}
-              {s.trip.owner === s.me.id && (
-                <span className="avatar addPerson">
-                  <UserPlus size={16} />
-                </span>
-              )}
-            </button>
-            <button className="primary add" onClick={() => open("Add expense")}>
-              <Plus size={19} />
-              Add expense
-            </button>
-          </div>
-        </header>
+        {tab !== "Expeditions" && <TripHeader />}
         <Page />
       </main>
       <nav className="mobileNav" aria-label="Mobile">
@@ -185,7 +202,7 @@ function Workspace() {
           <ReceiptText />
           Expenses
         </button>
-        <button className="fab" aria-label="Add expense" onClick={() => open("Add expense")}>
+        <button className="fab" aria-label={add} onClick={() => open(add)}>
           <Plus />
         </button>
         <button aria-current={tab === "Settle up" ? "page" : undefined} onClick={() => go("Settle up")}>
@@ -240,6 +257,10 @@ export default function Dashboard({ display, accountLink }: Props) {
   const [avatar, setAvatar] = useState<number>()
   const [s, setState] = useState<State | null>(null)
   const [tab, setTab] = useState<Tab>("Overview")
+  const [expeditionId, setExpeditionId] = useState<string>()
+  const expedition =
+    s?.expeditions.find((e) => e.id === (expeditionId ?? s.trip.expedition)) ??
+    (tab === "Expeditions" ? s?.expeditions[0] : undefined)
   const [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -263,8 +284,9 @@ export default function Dashboard({ display, accountLink }: Props) {
       /* Storage may be disabled. */
     }
   }
-  function go(key: Tab) {
+  function go(key: Tab, id?: string) {
     close()
+    setExpeditionId(id)
     setTab(key)
     window.scrollTo({ top: 0 })
   }
@@ -443,6 +465,8 @@ export default function Dashboard({ display, accountLink }: Props) {
       if (result.code) setInvite(location.origin + "/#join=" + result.code)
       else if (cmd.action === "revoke") setInvite("")
       else if (["join", "create"].includes(cmd.action)) go("Overview")
+      else if (cmd.action === "expedition") go("Expeditions", result.id)
+      else if (cmd.action === "removeExpedition") go("Expeditions")
       else close()
       setToast(
         notice ||
@@ -450,6 +474,8 @@ export default function Dashboard({ display, accountLink }: Props) {
             {
               expense: "Expense saved",
               budget: "Budget updated",
+              expedition: "Expedition saved",
+              removeExpedition: "Expedition removed. Your trips are unchanged.",
               payment: "Payment awaiting confirmation",
               request: "Payment requested",
               join: "Joined trip",
@@ -477,6 +503,7 @@ export default function Dashboard({ display, accountLink }: Props) {
         s: s!,
         profile: s?.me ?? { id: "self", name: display || "Me", avatar },
         tab,
+        expedition,
         offline,
         go,
         open,

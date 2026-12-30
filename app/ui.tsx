@@ -1,19 +1,22 @@
 "use client"
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react"
 import { BedDouble, BusFront, Camera, Ellipsis, Plane, ShoppingBag, Utensils, X } from "lucide-react"
-import { type State, type Category, type Person, type Trip, tripBanner } from "@/lib/model"
+import { type State, type Category, type Expedition, type Person, type Trip, tripBanner } from "@/lib/model"
 import { isPhoto } from "@/lib/banner"
 import type { Edit } from "./banner"
 import type { Transfer } from "@/lib/ledger"
 import type { Transaction } from "@/lib/report"
 import { currencies } from "@/lib/rates"
 
-export type Tab = "Overview" | "Expenses" | "Itinerary" | "Settle up" | "Reports" | "Activity"
+export type Tab = "Expeditions" | "Overview" | "Expenses" | "Itinerary" | "Settle up" | "Reports" | "Activity"
 export type ModalName =
   | "Add expense"
   | "Edit expense"
   | "Expense details"
   | "My budget"
+  | "New expedition"
+  | "Edit expedition"
+  | "Remove expedition"
   | "New trip"
   | "Join trip"
   | "Travellers"
@@ -47,7 +50,8 @@ export type Context = {
   display: string
   accountLink: string
   tab: Tab
-  go: (tab: Tab) => void
+  expedition?: Expedition
+  go: (tab: Tab, expedition?: string) => void
   open: (title: ModalName, params?: Omit<Dialog, "title">) => void
   save: (data: Command, receipt?: File) => Promise<void>
   selectTrip: (id: string) => void
@@ -69,6 +73,10 @@ export const shortDate = (d: string, year = false) =>
         year: year ? "numeric" : undefined,
       })
     : ""
+export const tripDates = ({ start, end }: Trip) =>
+  [shortDate(start, !end || start.slice(0, 4) !== end.slice(0, 4)), shortDate(end, true)]
+    .filter(Boolean)
+    .join(" – ")
 export function person(s: State, id: string, self = true) {
   return self && s.me.id === id ? "You" : (s.members.find((m) => m.id === id)?.name ?? "Traveller")
 }

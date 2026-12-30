@@ -23,6 +23,7 @@ import {
 import {
   categories,
   tripBanner,
+  type Expedition,
   type Group,
   type Expense,
   type Payment,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/model"
 import { csv, byCategory, transactions, type Transaction } from "@/lib/report"
 import { isPhoto } from "@/lib/banner"
+import { ThemeSwitch } from "./access"
 import {
   Avatar,
   bannerUrl,
@@ -41,21 +43,39 @@ import {
   money,
   person,
   shortDate,
+  TripThumb,
+  tripDates,
   useApp,
 } from "./ui"
 
 const active = (rows: Entry[]) => rows.filter((e): e is Expense => !e.deleted && e.kind === "expense")
 
-function Budget() {
-  const { s, open } = useApp()
-  const limit = s.me.budget,
-    remaining = limit - s.spent
-  const used = limit ? Math.max(0, Math.min(100, (s.spent / limit) * 100)) : 0
-  const photo = isPhoto(s.trip.banner)
+function BudgetTrack({ spent, budget }: { spent: number; budget: number }) {
+  const used = Math.max(0, Math.min(100, (spent / budget) * 100))
   return (
-    <section className={"budget " + (photo ? "customPhoto" : tripBanner(s.trip))}>
+    <span
+      className="track"
+      role="meter"
+      aria-label="Budget used"
+      aria-valuemin={0}
+      aria-valuenow={Math.round(used)}
+      aria-valuemax={100}
+    >
+      <span style={{ width: used + "%", background: spent > budget ? "#bd4131" : undefined }} />
+    </span>
+  )
+}
+
+function Budget({ expedition }: { expedition?: Expedition }) {
+  const { s, open } = useApp()
+  const { budget: limit, spent } = expedition ?? s.trip
+  const remaining = limit - spent
+  const photo = !expedition && isPhoto(s.trip.banner)
+  const edit = () => (expedition ? open("Edit expedition", { id: expedition.id }) : open("My budget"))
+  return (
+    <section className={"budget " + (expedition ? "alpine" : photo ? "customPhoto" : tripBanner(s.trip))}>
       {photo && <img alt="" className="bannerPhoto" src={bannerUrl(s.trip)} />}
-      {s.trip.owner === s.me.id && (
+      {!expedition && s.trip.owner === s.me.id && (
         <button
           type="button"
           className="icon changeBanner"
@@ -67,8 +87,8 @@ function Budget() {
         </button>
       )}
       <div className="budgetText">
-        <button className="inline edit" onClick={() => open("My budget")}>
-          <Wallet size={18} /> My trip budget <Pencil size={15} />
+        <button className="inline edit" onClick={edit}>
+          <Wallet size={18} /> {expedition ? "My expedition budget" : "My trip budget"} <Pencil size={15} />
         </button>
         {limit > 0 ? (
           <>
@@ -76,19 +96,10 @@ function Budget() {
               <strong>{money(Math.abs(remaining))}</strong>
               <span>{remaining < 0 ? "over budget" : "left"}</span>
             </div>
-            <div
-              className="track"
-              role="meter"
-              aria-label="Budget used"
-              aria-valuemin={0}
-              aria-valuenow={used}
-              aria-valuemax={100}
-            >
-              <div style={{ width: used + "%", background: remaining < 0 ? "#bd4131" : undefined }} />
-            </div>
+            <BudgetTrack spent={spent} budget={limit} />
             <div className="between budgetLabels">
               <span>
-                <b>{money(s.spent)}</b> spent
+                <b>{money(spent)}</b> spent
               </span>
               <span>of {money(limit)}</span>
             </div>
@@ -96,16 +107,127 @@ function Budget() {
         ) : (
           <>
             <div className="big">
-              <strong>{money(s.spent)}</strong>
+              <strong>{money(spent)}</strong>
               <span>spent</span>
             </div>
-            <button className="outline" onClick={() => open("My budget")}>
+            <button className="outline" onClick={edit}>
               Set a budget
             </button>
           </>
         )}
       </div>
     </section>
+  )
+}
+
+export function Expeditions() {
+  const { s, expedition, open, go, selectTrip } = useApp()
+  const trips = expedition ? s.trips.filter((t) => t.expedition === expedition.id) : s.trips
+  const allocated = trips.reduce((sum, t) => sum + t.budget, 0)
+  const create = (
+    <button className="primary" onClick={() => open("New expedition")}>
+      <Plus size={18} />
+      New expedition
+    </button>
+  )
+  return (
+    <>
+      <header className="top expeditionHeader">
+        <div>
+          <h1>Expeditions</h1>
+          <div className="meta">
+            <span>
+              <LockKeyhole size={15} />
+              Private to you
+            </span>
+          </div>
+        </div>
+        <div className="actions">
+          <ThemeSwitch />
+          {expedition && create}
+        </div>
+      </header>
+      {expedition ? (
+        <>
+          <div className="between expeditionTitle">
+            {s.expeditions.length > 1 ? (
+              <select
+                aria-label="Choose expedition"
+                value={expedition.id}
+                onChange={(ev) => go("Expeditions", ev.target.value)}
+              >
+                {s.expeditions.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <h2>{expedition.name}</h2>
+            )}
+            <button className="text" onClick={() => open("Edit expedition", { id: expedition.id })}>
+              <Pencil size={15} />
+              Edit expedition
+            </button>
+          </div>
+          <Budget expedition={expedition} />
+        </>
+      ) : (
+        <section className="budget alpine">
+          <div className="budgetText expeditionIntro">
+            <h2>One budget for several trips</h2>
+            <p>Group your trips and see how much of your overall budget you’ve spent.</p>
+            {create}
+          </div>
+        </section>
+      )}
+      <section className="panel tripList">
+        <div className="between">
+          <div>
+            <h2>{expedition ? "Trip breakdown" : "Your trips"}</h2>
+            <p>
+              {trips.length} {trips.length === 1 ? "trip" : "trips"}
+              {allocated > 0 && " · " + money(allocated) + " in trip budgets"}
+            </p>
+          </div>
+          {expedition && (
+            <button className="text" onClick={() => open("New trip")}>
+              <Plus size={17} />
+              New trip
+            </button>
+          )}
+        </div>
+        {!trips.length && expedition && (
+          <Empty>
+            <h3>No trips yet</h3>
+            <button className="outline" onClick={() => open("Edit expedition", { id: expedition.id })}>
+              Choose existing trips
+            </button>
+          </Empty>
+        )}
+        {trips.map((t) => {
+          const left = t.budget - t.spent
+          return (
+            <button key={t.id} className="tripSummary" onClick={() => selectTrip(t.id)}>
+              <TripThumb trip={t} />
+              <span className="tripName">
+                <b>{t.name}</b>
+                <small>{tripDates(t) || t.currency}</small>
+              </span>
+              <span className="tripUsage">
+                <span>
+                  <b>{money(t.spent)}</b> spent{t.budget ? " of " + money(t.budget) : ""}
+                </span>
+                {t.budget > 0 && <BudgetTrack spent={t.spent} budget={t.budget} />}
+              </span>
+              <b className={!t.budget ? "" : left < 0 ? "red" : "green"}>
+                {t.budget ? money(Math.abs(left)) + (left < 0 ? " over" : " left") : "No limit"}
+              </b>
+            </button>
+          )
+        })}
+      </section>
+    </>
   )
 }
 

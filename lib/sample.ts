@@ -67,9 +67,11 @@ export function sample(): State {
     }
   })
   const ledger = personalLedger(rows, "a")
+  const summary = { ...trip, budget: 250000, spent: ledger.spent, expedition: null }
   return {
-    trip,
-    trips: [{ ...trip, budget: 250000, spent: ledger.spent }],
+    trip: summary,
+    expeditions: [],
+    trips: [summary],
     members,
     groups,
     me: { ...members[0], budget: 250000, preferences: {} },

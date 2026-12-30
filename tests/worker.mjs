@@ -214,8 +214,19 @@ try {
   assert.equal((await json("bob")).net, 0)
   assert.equal((await json("anne")).spent, 1645)
   assert.deepEqual((await json("cara")).entries, [])
+  const group = { action: "expedition", trip, name: "Atlantic coast", budget: "2000", trips: [trip] }
+  const expedition = await json("bob", group)
+  assert.equal((await json("bob")).expeditions[0].spent, 1645)
+  assert.equal((await json("bob")).trips[0].expedition, expedition.id)
+  assert.ok(!JSON.stringify(await json("anne")).includes(expedition.id))
+  assert.equal((await call("anne", "/api", { ...group, id: expedition.id, version: 1 })).status, 400)
+  await json("bob", { ...group, id: expedition.id, version: 1, budget: "1500" })
+  assert.equal((await json("bob")).expeditions[0].budget, 150000)
+  await json("bob", { action: "removeExpedition", trip, id: expedition.id, version: 2 })
+  assert.equal((await json("bob")).trips[0].expedition, null)
+  assert.equal((await json("bob")).spent, 1645)
   console.log(
-    "Worker checks passed: anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
+    "Worker checks passed: private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

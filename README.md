@@ -13,6 +13,14 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 5. Choose **Add expense**. Real bills start as personal unless you saved a different default. Select the payer and everyone in the split. Only those people can read the bill, its activity and any receipt. A bill's author can edit, delete and restore it. Make a new bill to change the audience.
 6. Open **Settle up**. Only your part of the trip's minimum-transfer plan appears. Record money you actually sent. The recipient confirms it. A matching open request is reused for the same travellers and amount, so the transfer is recorded once. Payment requests can include an optional [PayPal.Me](https://www.paypal.com/sg/cshelp/article/what-is-paypalme-help432) username. Verify the recipient before paying. The app does not initiate, verify or process external transfers.
 
+## Group trips into an expedition
+
+After creating or joining a trip, choose **Expeditions** in the sidebar, under **More** on a phone, or in **Switch trip**. Select **New expedition**, give it a name, set an optional overall SGD budget and tick the trips to include. You can also choose an expedition when creating or joining another trip.
+
+- The expedition is private to your account. Your friends can group the same trip differently. Each trip belongs to at most one of your expeditions. **Edit expedition** lets you rename it, change the budget, move trips or uncheck them. Removing an expedition keeps the trips, their budgets and all bills.
+- The overall budget is independent of the individual trip budgets. Only your shares of expenses count against it, including amounts a friend paid for you. Refunds reduce spending. Payments and settlement plans stay with the trip.
+- The breakdown shows your dates, spending, budget and amount left or over for each trip. Select a trip to open it. The compass beside the expedition name above the trip title takes you back.
+
 ## Sharing and appearance
 
 - A stop can be visible to everyone on the trip (including future members), **Only me**, or selected travellers including yourself. An outing can follow its stop's audience or be more private. Expand a stop or outing to see its audience. Its creator can use **Edit** to change the name or audience. The trip organiser manages legacy items created before this control existed.
@@ -30,11 +38,11 @@ If you pay S$60 for three people equally, your budget falls by S$20 and you are 
 - Foreign purchases use the latest dated [Frankfurter](https://frankfurter.dev/) reference quote on entry or a manual SGD-per-unit rate. Rates can differ from a bank's charge. The saved rate is fixed. Unsupported pairs and outdated or missing quotes require manual input.
 - Amounts use currency-specific minor units, integer conversion and largest-remainder allocation. Settlement maximizes disjoint zero-sum groups with subset dynamic programming. Trips support 16 travellers including unclaimed active invites. This keeps the exact search bounded.
 - Pending payments reserve a transfer in the plan. Only confirmed payments change net balances. Simplification may pair you with another traveller who did not share the original bill.
-- Recurring expenses post on the next trip load, on Singapore calendar dates. Each occurrence uses the originally agreed rate. A series allows up to 366 repeats. Stopping leaves posted entries intact.
+- Recurring expenses post when a member loads their trips, on Singapore calendar dates. This keeps summaries current even when a different trip is open. Each occurrence uses the originally agreed rate. A series allows up to 366 repeats. Stopping leaves posted entries intact.
 
 ## Saved data and offline use
 
-The hosted service saves signed-in trips, memberships, budgets and ledger entries in its D1 database. Sign in with the same account to access them on another device. Each traveller needs a separate account and a one-time invitation. Private images use R2 storage. The browser removes photo metadata and resizes the banner source to at most 2,400 px on its longest side. Only the organiser can reopen that source. Other trip members receive a separate 1,800 × 600 px JPEG.
+The hosted service saves expeditions, trips, memberships, budgets and ledger entries in its D1 database. Sign in with the same account to access them on another device. Each traveller needs a separate account and a one-time invitation. Private images use R2 storage. The browser removes photo metadata and resizes the banner source to at most 2,400 px on its longest side. Only the organiser can reopen that source. Other trip members receive a separate 1,800 × 600 px JPEG.
 
 - Scan a clear English receipt using on-device [Tesseract.js](https://github.com/naptha/tesseract.js). Review the total, rows and assigned travellers. The selected receipt uploads on save. JPEG, PNG and WebP are accepted up to 5 MB.
 - **Expenses → Import transactions from CSV** reads a local CSV up to 1 MB. Choose rows individually and review the sign, currency and split. The source file stays in the browser. Supported columns include Date (YYYY-MM-DD), Description or Merchant, Amount (decimal point) and optional Currency. Mark refunds explicitly. **Reports → Export CSV** downloads your visible ledger.
@@ -49,10 +57,11 @@ npm ci
 npm run check
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_sleepy_lionheart.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_smiling_reavers.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_free_mariko_yashida.sql
 npm run dev
 ```
 
-The two migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
+The three migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
 
 ## Tests and deployment
 

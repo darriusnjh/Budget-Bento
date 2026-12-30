@@ -1,6 +1,6 @@
 "use client"
 import { useState, type FormEvent } from "react"
-import { Check, Copy, Link2, Plus, Send, UserPlus } from "lucide-react"
+import { Check, Compass, Copy, Link2, Plus, Send, UserPlus } from "lucide-react"
 import type { Entry } from "@/lib/model"
 import { isPhoto } from "@/lib/banner"
 import BannerPicker, { type Choice } from "./banner"
@@ -23,10 +23,10 @@ const fields = (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault()
   return Object.fromEntries(new FormData(e.currentTarget))
 }
-function BudgetInput({ value = 0 }: { value?: number }) {
+function BudgetInput({ value = 0, label = "My budget in SGD" }: { value?: number; label?: string }) {
   return (
     <label>
-      My budget in SGD
+      {label}
       <input
         name="budget"
         inputMode="decimal"
@@ -44,7 +44,7 @@ export function TripForm({
   mode: "New trip" | "Join trip" | "Trip settings"
   code?: string
 }) {
-  const { display, s, save, busy } = useApp()
+  const { display, s, save, busy, tab, expedition } = useApp()
   const editing = mode === "Trip settings",
     joining = mode === "Join trip",
     trip = editing ? s.trip : undefined
@@ -122,6 +122,19 @@ export function TripForm({
             />
           </label>
           <BudgetInput />
+          {s?.expeditions.length > 0 && (
+            <label>
+              My expedition
+              <select name="expedition" defaultValue={tab === "Expeditions" ? expedition?.id : ""}>
+                <option value="">No expedition</option>
+                {s.expeditions.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </>
       )}
       <button className="primary" disabled={busy || pending}>
@@ -130,6 +143,98 @@ export function TripForm({
     </form>
   )
 }
+function ExpeditionForm({ dialog }: { dialog: Dialog }) {
+  const { s, save, busy, open, close } = useApp()
+  const current = s.expeditions.find((e) => e.id === dialog.id)
+  if (dialog.title !== "New expedition" && !current) return <p>This expedition is no longer available.</p>
+  if (dialog.title === "Remove expedition" && current)
+    return (
+      <div className="form">
+        <p>
+          Remove <b>{current.name}</b> and its overall budget? All trips, individual budgets, expenses and
+          balances will stay as they are.
+        </p>
+        <div className="actions">
+          <button
+            className="primary danger"
+            disabled={busy}
+            onClick={() => save({ action: "removeExpedition", id: current.id, version: current.version })}
+          >
+            Remove expedition
+          </button>
+          <button className="outline" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    )
+  function submit(ev: FormEvent<HTMLFormElement>) {
+    ev.preventDefault()
+    const form = new FormData(ev.currentTarget)
+    const trips = form.getAll("trips")
+    const moves = s.trips.filter((t) => trips.includes(t.id) && t.expedition && t.expedition !== current?.id)
+    save({
+      action: "expedition",
+      id: current?.id,
+      version: current?.version,
+      name: form.get("name"),
+      budget: form.get("budget") || "0",
+      trips,
+      moves: Object.fromEntries(moves.map((t) => [t.id, t.expedition])),
+    })
+  }
+  return (
+    <form className="form" onSubmit={submit}>
+      <label>
+        Expedition name
+        <input
+          name="name"
+          required
+          maxLength={60}
+          placeholder="e.g. Europe on exchange"
+          defaultValue={current?.name}
+        />
+      </label>
+      <BudgetInput value={current?.budget} label="Overall budget in SGD" />
+      <fieldset className="tripChoices">
+        <legend>Trips to include</legend>
+        {s.trips.map((t) => {
+          const other = t.expedition !== current?.id && s.expeditions.find((e) => e.id === t.expedition)
+          return (
+            <label className="check" key={t.id}>
+              <input
+                type="checkbox"
+                name="trips"
+                value={t.id}
+                defaultChecked={current ? t.expedition === current.id : !t.expedition && t.id === s.trip.id}
+              />
+              <TripThumb trip={t} />
+              <span>
+                {t.name}
+                <small>{other ? "Move from " + other.name : money(t.spent) + " spent"}</small>
+              </span>
+            </label>
+          )
+        })}
+      </fieldset>
+      <small>Only you can see this grouping. Each trip can be in one of your expeditions.</small>
+      <button className="primary" disabled={busy}>
+        {current ? "Save changes" : "Create expedition"}
+      </button>
+      {current && (
+        <button
+          type="button"
+          className="text"
+          disabled={busy}
+          onClick={() => open("Remove expedition", { id: current.id })}
+        >
+          Remove expedition
+        </button>
+      )}
+    </form>
+  )
+}
+
 function GroupForm({ dialog }: { dialog: Dialog }) {
   const { s, save, busy } = useApp()
   const group = s.groups.find((g) => g.id === dialog.id)
@@ -456,16 +561,24 @@ function Details({ e }: { e: Entry }) {
 }
 
 export function DialogBody({ dialog: d }: { dialog: Dialog }) {
-  const { s, busy, open, save, selectTrip } = useApp()
+  const { s, busy, open, save, selectTrip, go } = useApp()
   const e = s?.entries.find((e) => e.id === d.id)
   switch (d.title) {
     case "New trip":
     case "Join trip":
     case "Trip settings":
       return <TripForm mode={d.title} code={d.code} />
+    case "New expedition":
+    case "Edit expedition":
+    case "Remove expedition":
+      return <ExpeditionForm dialog={d} />
     case "Switch trip":
       return (
         <div className="form">
+          <button className="outline" onClick={() => go("Expeditions")}>
+            <Compass size={18} />
+            Expeditions
+          </button>
           {s.trips.map((t) => (
             <button className="personRow" key={t.id} onClick={() => selectTrip(t.id)}>
               <TripThumb trip={t} />

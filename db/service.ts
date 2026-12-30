@@ -9,6 +9,7 @@ import {
   today,
   type Entry,
   type Expense,
+  type Expedition,
   type Group,
   type Person,
   type Payment,
@@ -135,15 +136,25 @@ async function insert(db: D1Database, trip: string, e: Expense) {
   check(JSON.stringify(prior.draft) === JSON.stringify(e.draft), stale)
 }
 
-// Materialize each due occurrence just once, even if two devices open the trip together.
-async function ledger(db: D1Database, trip: string): Promise<Entry[]> {
-  const query = db.prepare("SELECT id,version,data FROM entries WHERE trip=?").bind(trip)
-  const entries = (await query.all<Row>()).results.map(decode)
-  const existing = new Set(entries.map((e) => e.id))
+// Refresh all my trips before summing shares. Deleted occurrences still count as posted.
+async function postRepeats(db: D1Database, account: string) {
+  const { results } = await db
+    .prepare(
+      `
+    SELECT e.trip,e.id,e.version,e.data,
+      (SELECT json_group_array(c.id) FROM entries c WHERE c.trip=e.trip AND c.id GLOB e.id || '-*') AS posted
+    FROM members m JOIN entries e ON e.trip=m.trip
+    WHERE m.account=? AND json_extract(e.data,'$.draft.repeat')!='Never'`,
+    )
+    .bind(account)
+    .all<Row & { trip: string; posted: string }>()
   const pending: D1PreparedStatement[] = []
   const day = today()
-  for (const e of entries) {
-    if (e.kind !== "expense" || e.deleted || e.draft.repeat === "Never") continue
+  for (const row of results) {
+    const e = decode(row)
+    if (e.kind !== "expense" || e.deleted) continue
+    const trip = row.trip
+    const existing = new Set<string>(JSON.parse(row.posted))
     for (let i = 1; i <= 366; i++) {
       const date = nextDate(e.date, e.draft.repeat, i)
       if (date > day || date > e.draft.until!) break
@@ -167,9 +178,7 @@ async function ledger(db: D1Database, trip: string): Promise<Entry[]> {
       )
     }
   }
-  if (!pending.length) return entries
   for (let i = 0; i < pending.length; i += 40) await db.batch(pending.slice(i, i + 40))
-  return (await query.all<Row>()).results.map(decode)
 }
 
 async function visibleGroups(db: D1Database, trip: string, viewer: string): Promise<Group[]> {
@@ -189,10 +198,11 @@ async function visibleGroups(db: D1Database, trip: string, viewer: string): Prom
 }
 
 export async function snapshot(db: D1Database, account: string, selected?: string) {
+  await postRepeats(db, account)
   const trips = (
     await db
       .prepare(
-        `SELECT t.*,m.budget,
+        `SELECT t.*,m.budget,m.expedition,
       COALESCE(SUM(CASE WHEN NOT COALESCE(json_extract(e.data,'$.deleted'),0)
         THEN json_extract(e.data,'$.shares."'||m.id||'"') END),0) as spent
     FROM trips t JOIN members m ON t.id=m.trip LEFT JOIN entries e ON e.trip=t.id
@@ -208,7 +218,7 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
       .prepare("SELECT version FROM profiles WHERE account=?")
       .bind(account)
       .first<{ version: number }>()
-    return { trips, avatar: profile?.version }
+    return { trips, expeditions: [], avatar: profile?.version }
   }
   const id = trip.id
   const me = await membership(db, account, id)
@@ -232,11 +242,22 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
       : []
   const groups = await visibleGroups(db, id, me.id)
   const visible = new Set(groups.map((g) => g.id))
-  const mine = personalLedger(await ledger(db, id), me.id)
+  const rows = await db.prepare("SELECT id,version,data FROM entries WHERE trip=?").bind(id).all<Row>()
+  const mine = personalLedger(rows.results.map(decode), me.id)
   // A shared bill can outlive access to the itinerary it was filed under.
   for (const e of mine.entries) if (e.kind === "expense" && !visible.has(e.draft.group)) e.draft.group = ""
   trip.spent = mine.spent
+  const { results: expeditions } = await db
+    .prepare("SELECT id,name,budget,version,0 AS spent FROM expeditions WHERE account=? ORDER BY rowid DESC")
+    .bind(account)
+    .all<Expedition>()
+  const byId = new Map(expeditions.map((e) => [e.id, e]))
+  for (const t of trips) {
+    const expedition = t.expedition && byId.get(t.expedition)
+    if (expedition) expedition.spent += t.spent
+  }
   return {
+    expeditions,
     trips,
     trip,
     me: {
@@ -328,6 +349,29 @@ export async function mutate(
       ? uuid.parse(data.requestId)
       : crypto.randomUUID()
   check(!files || action === "create" || action === "settings", denied)
+  let expedition: string | null = null
+  if ((action === "create" || action === "join") && data.expedition) {
+    expedition = uuid.parse(data.expedition)
+    check(
+      await db
+        .prepare("SELECT 1 FROM expeditions WHERE account=? AND id=?")
+        .bind(account, expedition)
+        .first(),
+      denied,
+    )
+  }
+  function writeTrip(member: string, statements: D1PreparedStatement[]) {
+    if (expedition)
+      statements.push(
+        db
+          .prepare(
+            `UPDATE expeditions SET version=version+1 WHERE id=? AND account=?
+      AND EXISTS(SELECT 1 FROM members WHERE id=? AND account=?)`,
+          )
+          .bind(expedition, account, member, account),
+      )
+    return db.batch(statements)
+  }
   if (action === "create" || action === "settings") {
     const { name, start, end, currency, banner } = settings.parse(data)
     const create = action === "create",
@@ -357,8 +401,8 @@ export async function mutate(
             .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
             .bind(trip, current.owner, name, start, end, currency, next),
           db
-            .prepare("INSERT INTO members(id,account,trip,name,budget) VALUES (?,?,?,?,?)")
-            .bind(current.owner, account, trip, display.parse(data.display), budget(data.budget)),
+            .prepare("INSERT INTO members(id,account,trip,name,budget,expedition) VALUES (?,?,?,?,?,?)")
+            .bind(current.owner, account, trip, display.parse(data.display), budget(data.budget), expedition),
         ]
       : [
           db
@@ -369,7 +413,7 @@ export async function mutate(
         ]
     try {
       if (files) await stageBanner(bucket!, files, next!, data.crop)
-      const [write] = await db.batch(statements)
+      const [write] = await writeTrip(current.owner, statements)
       check(write.meta.changes, stale)
     } catch (error) {
       if (files) await bucket!.delete(bannerKeys(next!))
@@ -381,19 +425,29 @@ export async function mutate(
   if (action === "join") {
     const code = uuid.parse(data.code)
     const invite = await db
-      .prepare("SELECT trip FROM members WHERE invite=? AND expires>?")
+      .prepare("SELECT id,trip FROM members WHERE invite=? AND expires>?")
       .bind(code, now())
-      .first<{ trip: string }>()
+      .first<{ id: string; trip: string }>()
     check(invite, "This invite is invalid or expired.")
     const { trip } = invite
-    const { meta } = await db
+    const claim = db
       .prepare(
-        `UPDATE members SET account=?,name=?,budget=?,invite=NULL,expires=NULL
+        `UPDATE members SET account=?,name=?,budget=?,expedition=?,invite=NULL,expires=NULL
       WHERE trip=? AND invite=? AND expires>? AND account IS NULL AND NOT EXISTS(SELECT 1 FROM members WHERE trip=? AND account=?)`,
       )
-      .bind(account, display.parse(data.display), budget(data.budget), trip, code, now(), trip, account)
-      .run()
-    check(meta.changes, "Invite already used or you are already a member.")
+      .bind(
+        account,
+        display.parse(data.display),
+        budget(data.budget),
+        expedition,
+        trip,
+        code,
+        now(),
+        trip,
+        account,
+      )
+    const [write] = await writeTrip(invite.id, [claim])
+    check(write.meta.changes, "Invite already used or you are already a member.")
     return { trip }
   }
   const trip = uuid.parse(data.trip)
@@ -433,6 +487,71 @@ export async function mutate(
       .bind(trip, uuid.parse(data.id))
       .run()
     return { trip }
+  }
+  if (action === "removeExpedition") {
+    const { meta } = await db
+      .prepare("DELETE FROM expeditions WHERE account=? AND id=? AND version=?")
+      .bind(account, uuid.parse(data.id), z.number().int().parse(data.version))
+      .run()
+    check(meta.changes, stale)
+    return { trip }
+  }
+  if (action === "expedition") {
+    const creating = data.id === undefined
+    const key = creating ? id : uuid.parse(data.id)
+    const version = creating ? 1 : z.number().int().parse(data.version)
+    const label = name.parse(data.name),
+      cap = budget(data.budget)
+    const selected = z.array(uuid).parse(data.trips)
+    const ids = JSON.stringify(selected)
+    const { results } = await db
+      .prepare(
+        "SELECT trip,expedition FROM members WHERE account=? AND trip IN (SELECT value FROM json_each(?))",
+      )
+      .bind(account, ids)
+      .all<{ trip: string; expedition: string | null }>()
+    check(results.length === selected.length, "Choose only your own trips, once each.")
+    const moves = z.record(uuid, uuid).parse(data.moves ?? {})
+    const moved = results.filter((t) => t.expedition && t.expedition !== key)
+    check(
+      moved.every((t) => moves[t.trip] === t.expedition),
+      stale,
+    )
+    const save = creating
+      ? db
+          .prepare("INSERT INTO expeditions(id,account,name,budget) VALUES(?,?,?,?)")
+          .bind(key, account, label, cap)
+      : db
+          .prepare(
+            "UPDATE expeditions SET name=?,budget=?,version=version+1 WHERE id=? AND account=? AND version=?",
+          )
+          .bind(label, cap, key, account, version)
+    // Guard the whole move with the destination revision, then advance it last on edits.
+    const assign = db
+      .prepare(
+        `
+      WITH chosen AS (SELECT value FROM json_each(?))
+      UPDATE members SET expedition=CASE WHEN trip IN chosen THEN ? END
+      WHERE account=? AND (expedition=? OR trip IN chosen)
+        AND EXISTS(SELECT 1 FROM expeditions WHERE id=? AND account=? AND version=?)`,
+      )
+      .bind(ids, key, account, key, key, account, version)
+    const changes = [assign]
+    if (moved.length)
+      changes.unshift(
+        db
+          .prepare(
+            `
+      UPDATE expeditions SET version=version+1 WHERE account=? AND id IN (SELECT value FROM json_each(?))
+      AND EXISTS(SELECT 1 FROM expeditions WHERE id=? AND account=? AND version=?)`,
+          )
+          .bind(account, JSON.stringify(moved.map((t) => t.expedition)), key, account, version),
+      )
+    if (creating) changes.unshift(save)
+    else changes.push(save)
+    const writes = await db.batch(changes)
+    check(writes[creating ? 0 : writes.length - 1].meta.changes, stale)
+    return { trip, id: key }
   }
   if (action === "budget") {
     await db.prepare("UPDATE members SET budget=? WHERE id=?").bind(budget(data.budget), by).run()
