@@ -1,10 +1,13 @@
 "use client"
 import { useState, type FormEvent } from "react"
-import { Check, Copy, Link2, LockKeyhole, LogIn, Plus, Send, UserPlus } from "lucide-react"
-import { banners, tripBanner, type Banner, type Entry } from "@/lib/model"
+import { Check, Copy, Link2, Plus, Send, UserPlus } from "lucide-react"
+import type { Entry } from "@/lib/model"
+import { isPhoto } from "@/lib/banner"
+import BannerPicker, { type Choice } from "./banner"
 import ProfileForm from "./profile"
 import {
   Avatar,
+  TripThumb,
   CategoryIcon,
   Currency,
   groupName,
@@ -34,17 +37,6 @@ function BudgetInput({ value = 0 }: { value?: number }) {
     </label>
   )
 }
-const labels: Record<Banner, string> = {
-  japan: "Japan",
-  coast: "Coast",
-  alpine: "Alps",
-  islands: "Islands",
-  nordic: "Aurora",
-  singapore: "Singapore",
-  paris: "Paris",
-  dunes: "Dunes",
-}
-
 export function TripForm({
   mode,
   code,
@@ -57,12 +49,16 @@ export function TripForm({
     joining = mode === "Join trip",
     trip = editing ? s.trip : undefined
   const [currency, set] = useState(trip?.currency ?? "SGD")
-  const [banner, setBanner] = useState(trip?.banner ?? null)
+  const [banner, setBanner] = useState<Choice>(trip?.banner ?? null)
+  const [pending, setPending] = useState(false)
   function submit(e: FormEvent<HTMLFormElement>) {
     const data = fields(e)
+    if (pending || busy) return
     save({
       ...data,
-      banner,
+      banner: banner === null || (typeof banner === "string" && !isPhoto(banner)) ? banner : undefined,
+      expectedBanner: trip?.banner,
+      photo: typeof banner === "object" && banner ? banner : undefined,
       action: editing ? "settings" : joining ? "join" : "create",
       budget: data.budget || "0",
       code: String(data.code || "")
@@ -104,22 +100,13 @@ export function TripForm({
             Default spending currency
             <Currency value={currency} change={set} />
           </label>
-          <fieldset>
-            <legend>Trip banner</legend>
-            <div className="bannerPicker">
-              {[null, ...banners].map((b) => (
-                <button
-                  key={b ?? "auto"}
-                  type="button"
-                  aria-pressed={banner === b}
-                  onClick={() => setBanner(b)}
-                >
-                  <span className={b ?? "autoBanner"}>{banner === b && <Check size={16} />}</span>
-                  {b ? labels[b] : "Auto"}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <BannerPicker
+            trip={trip}
+            value={banner}
+            change={setBanner}
+            pending={pending || busy}
+            setPending={setPending}
+          />
         </>
       )}
       {!editing && (
@@ -137,7 +124,7 @@ export function TripForm({
           <BudgetInput />
         </>
       )}
-      <button className="primary" disabled={busy}>
+      <button className="primary" disabled={busy || pending}>
         {editing ? "Save changes" : joining ? "Join trip" : "Create trip"}
       </button>
     </form>
@@ -215,7 +202,7 @@ function GroupForm({ dialog }: { dialog: Dialog }) {
 }
 
 function Travellers() {
-  const { s, guest, save, busy, invite, open } = useApp()
+  const { s, save, busy, invite, open } = useApp()
   const [copied, copy] = useState(false)
   return (
     <div className="form">
@@ -244,8 +231,7 @@ function Travellers() {
             disabled={busy}
             onClick={() => {
               copy(false)
-              if (guest) open("Sign in")
-              else save({ action: "invite" })
+              save({ action: "invite" })
             }}
           >
             <UserPlus size={17} />
@@ -470,24 +456,9 @@ function Details({ e }: { e: Entry }) {
 }
 
 export function DialogBody({ dialog: d }: { dialog: Dialog }) {
-  const { s, busy, open, save, guest, accountLink, selectTrip } = useApp()
+  const { s, busy, open, save, selectTrip } = useApp()
   const e = s?.entries.find((e) => e.id === d.id)
   switch (d.title) {
-    case "Sign in":
-      return (
-        <div className="form">
-          <LockKeyhole />
-          <h3>{d.code ? "You’ve been invited to a trip" : "Start your own trip"}</h3>
-          <p>
-            Sign in with ChatGPT to save expenses, invite friends and share bills across devices. The sample
-            stays separate.
-          </p>
-          <a href={accountLink} target="_top" className="primary">
-            <LogIn size={17} />
-            Sign in with ChatGPT
-          </a>
-        </div>
-      )
     case "New trip":
     case "Join trip":
     case "Trip settings":
@@ -497,15 +468,11 @@ export function DialogBody({ dialog: d }: { dialog: Dialog }) {
         <div className="form">
           {s.trips.map((t) => (
             <button className="personRow" key={t.id} onClick={() => selectTrip(t.id)}>
-              <i className={"thumb " + tripBanner(t)} />
+              <TripThumb trip={t} />
               <span>
                 {t.name}
                 <small>
-                  {guest
-                    ? "Sample trip"
-                    : money(t.spent) +
-                      " spent" +
-                      (t.budget ? " · " + money(t.budget - t.spent) + " left" : "")}
+                  {money(t.spent) + " spent" + (t.budget ? " · " + money(t.budget - t.spent) + " left" : "")}
                 </small>
               </span>
               {t.id === s.trip.id && <Check size={17} />}

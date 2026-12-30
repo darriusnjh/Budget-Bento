@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { ZodError } from "zod"
 import { getChatGPTUser } from "../chatgpt-auth"
-import { mutate, snapshot, receiptKey, attachReceipt, avatarKey, saveAvatar } from "@/db/service"
+import { mutate, snapshot, receiptKey, attachReceipt, avatarKey, saveAvatar, bannerKey } from "@/db/service"
 import { check, InputError } from "@/lib/ledger"
 import { quote } from "@/lib/rates"
 
@@ -23,18 +23,22 @@ async function handle(request: Request) {
     const params = new URL(request.url).searchParams
     const trip = params.get("trip") ?? "",
       id = params.get("receipt"),
-      avatar = params.get("avatar")
+      avatar = params.get("avatar"),
+      banner = params.get("banner")
     if (request.method === "GET") {
       if (params.has("rate")) return json(await quote(params.get("rate")!))
-      if (!id && !avatar) return json(await snapshot(db, account, trip))
-      const key = avatar
-        ? await avatarKey(db, account, trip, avatar)
-        : await receiptKey(db, account, trip, id!)
+      if (!id && !avatar && !banner) return json(await snapshot(db, account, trip))
+      const key = banner
+        ? await bannerKey(db, account, trip, banner, params.get("source") === "1")
+        : avatar
+          ? await avatarKey(db, account, trip, avatar)
+          : await receiptKey(db, account, trip, id!)
       const file = await env.BUCKET?.get(key)
       if (!file) return json({ error: "Image unavailable." }, 404)
       return new Response(file.body, {
         headers: {
           ...headers,
+          ...(file.customMetadata?.crop ? { "X-Bento-Crop": file.customMetadata.crop } : {}),
           "Content-Security-Policy": "default-src 'none'; sandbox",
           "Cross-Origin-Resource-Policy": "same-origin",
           "Content-Type": file.httpMetadata?.contentType ?? "application/octet-stream",
@@ -43,10 +47,23 @@ async function handle(request: Request) {
     }
     if (request.headers.get("X-Bento") !== "1" || request.headers.get("Sec-Fetch-Site") === "cross-site")
       return json({ error: "Use Budget Bento to make changes." }, 403)
-    const max = avatar ? 262144 : id ? 5242880 : 131072
+    const max = banner ? 6291456 : avatar ? 262144 : id ? 5242880 : 131072
     check(Number(request.headers.get("Content-Length")) <= max, "Upload is too large.")
     const bytes = await request.arrayBuffer()
     check(bytes.byteLength <= max, "Upload is too large.")
+    if (banner) {
+      const type = request.headers.get("Content-Type")
+      check(
+        banner === "upload" && !id && !avatar && type?.startsWith("multipart/form-data;"),
+        "Invalid banner upload.",
+      )
+      const form = await new Response(bytes, { headers: { "Content-Type": type! } })
+        .formData()
+        .catch(() => null)
+      const data = form?.get("data")
+      check(form && typeof data === "string" && data.length <= 4096, "Invalid banner upload.")
+      return json(await mutate(db, account, JSON.parse(data), env.BUCKET, form))
+    }
     if (avatar) {
       if (!env.BUCKET) throw Error("Missing storage")
       const remove = params.get("remove") === "1"
@@ -65,7 +82,7 @@ async function handle(request: Request) {
       return json({ trip, id })
     }
     check(request.headers.get("Content-Type")?.startsWith("application/json"), "Invalid data.")
-    return json(await mutate(db, account, JSON.parse(new TextDecoder().decode(bytes))))
+    return json(await mutate(db, account, JSON.parse(new TextDecoder().decode(bytes)), env.BUCKET))
   } catch (error) {
     if (error instanceof InputError) return json({ error: error.message }, 400)
     if (error instanceof ZodError) {

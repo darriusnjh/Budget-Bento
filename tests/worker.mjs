@@ -35,6 +35,11 @@ try {
       method: payload ? "POST" : "GET",
       body: payload instanceof Buffer ? payload : JSON.stringify(payload),
     })
+  const signedOut = await (await call(null, "/")).text()
+  assert.match(signedOut, /Sign in with ChatGPT/)
+  assert.match(signedOut, /signin-with-chatgpt/)
+  assert.match(signedOut, /sign-in-dinner\.webp/)
+  assert.doesNotMatch(signedOut, /Sample trip|Japan in Bloom|Add expense|Ichiran Ramen/)
   assert.equal((await call(null)).status, 401)
   assert.equal((await call(null, "/api", { action: "create" })).status, 401)
   assert.equal(
@@ -91,6 +96,56 @@ try {
   assert.equal((await bucket.list()).objects.length, 0)
   assert.ok(!(await call("bob", sharedAvatar)).ok)
   assert.ok(!(await json("bob")).members[0].avatar)
+  const settings = { action: "settings", trip, name: "Lisbon", currency: "EUR", start: "", end: "" }
+  const crop = { zoom: 1.5, x: 44, y: 60 }
+  const original = Buffer.concat([picture.subarray(0, -2), Buffer.from([32, 255, 217])])
+  async function upload(who, data = {}, bytes = picture) {
+    const form = new FormData()
+    form.append("data", JSON.stringify({ ...settings, crop, ...data }))
+    form.append("source", new Blob([original], { type: "image/jpeg" }), "original.jpg")
+    form.append("image", new Blob([bytes], { type: "image/jpeg" }), "view.jpg")
+    const payload = new Request("http://localhost", { method: "POST", body: form })
+    return call(who, "/api?banner=upload", Buffer.from(await payload.arrayBuffer()), {
+      "content-type": payload.headers.get("content-type"),
+    })
+  }
+  assert.equal((await upload(null)).status, 401)
+  assert.equal((await upload("bob")).status, 400)
+  assert.equal((await upload("anne", { crop: { ...crop, zoom: 0 } })).status, 400)
+  assert.equal((await upload("anne", { crop: { ...crop, x: 101 } })).status, 400)
+  assert.equal((await upload("anne", {}, Buffer.from("<svg/>"))).status, 400)
+  assert.equal((await bucket.list()).objects.length, 0)
+  assert.equal((await upload("anne", { expectedBanner: "singapore" })).status, 200)
+  const ref = (await json("bob")).trip.banner
+  assert.match(ref, /^photo-/)
+  const banner = "/api?trip=" + trip + "&banner=" + ref
+  const photoSource = banner + "&source=1"
+  assert.equal((await call(null, banner)).status, 401)
+  assert.equal((await call("stranger", banner)).status, 400)
+  assert.equal((await call("bob", photoSource)).status, 400)
+  const shown = await call("bob", banner)
+  assert.equal(shown.headers.get("content-type"), "image/jpeg")
+  assert.equal(shown.headers.get("x-bento-crop"), null)
+  assert.match(shown.headers.get("cache-control"), /no-store/)
+  assert.deepEqual(Buffer.from(await shown.arrayBuffer()), picture)
+  const reopened = await call("anne", photoSource)
+  assert.deepEqual(JSON.parse(reopened.headers.get("x-bento-crop")), crop)
+  assert.deepEqual(Buffer.from(await reopened.arrayBuffer()), original)
+  await json("anne", settings)
+  assert.equal((await json("anne")).trip.banner, ref)
+  assert.equal((await call("anne", "/api", { ...settings, banner: ref })).status, 400)
+  assert.equal((await upload("anne", { expectedBanner: ref })).status, 200)
+  assert.equal((await call("bob", banner)).status, 400)
+  assert.equal((await upload("anne", { expectedBanner: ref })).status, 400)
+  assert.equal((await bucket.list()).objects.length, 2)
+  const current = (await json("bob")).trip.banner
+  await json("anne", { ...settings, expectedBanner: current, banner: "coast" })
+  assert.equal((await bucket.list()).objects.length, 0)
+  const created = await upload("first", { action: "create", display: "New", budget: "120" })
+  assert.equal(created.status, 200)
+  const first = (await json("first")).trip
+  assert.match(first.banner, /^photo-/)
+  assert.equal((await call("bob", "/api?trip=" + first.id + "&banner=" + first.banner)).status, 400)
   const stop = await json("anne", { action: "group", trip, parent: "", name: "Market", audience: [a, b] })
   const outing = await json("anne", {
     action: "group",
@@ -160,7 +215,7 @@ try {
   assert.equal((await json("anne")).spent, 1645)
   assert.deepEqual((await json("cara")).entries, [])
   console.log(
-    "Worker checks passed: anonymous and cross-site denial, three identities, D1, R2, private pictures, banner, itinerary, splits, visibility and settlement.",
+    "Worker checks passed: anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

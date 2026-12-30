@@ -9,11 +9,8 @@ import {
   Ellipsis,
   LayoutGrid,
   Link2,
-  LogIn,
   LogOut,
   Map as MapIcon,
-  Moon,
-  Sun,
   Camera,
   Plus,
   ReceiptText,
@@ -21,11 +18,13 @@ import {
   UserPlus,
   UsersRound,
 } from "lucide-react"
-import { sample } from "@/lib/sample"
-import { tripBanner, type State, type Draft } from "@/lib/model"
+import { ThemeSwitch, inviteCode } from "./access"
+import { type State, type Draft } from "@/lib/model"
+import { bannerFiles } from "./banner"
 import {
   App,
   Avatar,
+  TripThumb,
   Logo,
   Modal,
   api,
@@ -38,7 +37,6 @@ import {
 } from "./ui"
 import { Activity, Expenses, Itinerary, Overview, Reports, Settle } from "./views"
 import { DialogBody, TripForm } from "./dialogs"
-import { preview } from "./preview"
 
 const sections = {
   Overview: [LayoutGrid, Overview],
@@ -48,38 +46,15 @@ const sections = {
   Reports: [ChartPie, Reports],
   Activity: [History, Activity],
 } as const
-function ThemeSwitch() {
-  function toggle() {
-    const html = document.documentElement
-    const theme = html.dataset.theme === "dark" ? "light" : "dark"
-    html.dataset.theme = theme
-    try {
-      localStorage.setItem("bento-theme", theme)
-    } catch {
-      /* Private browsing may block local storage. */
-    }
-  }
-  return (
-    <button
-      className="icon theme"
-      onClick={toggle}
-      title="Toggle light and dark mode"
-      aria-label="Toggle light and dark mode"
-    >
-      <Sun className="sun" />
-      <Moon className="moon" />
-    </button>
-  )
-}
 function Nav() {
-  const { tab, s, go, guest, accountLink, open } = useApp()
+  const { tab, s, go, accountLink, open } = useApp()
   return (
     <>
       <button className="switch" onClick={() => open("Switch trip")} aria-label="Switch trip">
-        <span className={"thumb " + tripBanner(s.trip)} />
+        <TripThumb trip={s.trip} />
         <span>
           <b>{s.trip.name}</b>
-          <small>{guest ? "Sample trip" : "Switch trip"}</small>
+          <small>Switch trip</small>
         </span>
         <ChevronsUpDown size={17} />
       </button>
@@ -117,35 +92,28 @@ function Nav() {
             Join trip
           </button>
         </nav>
-        {guest ? (
-          <a target="_top" className="outline login" href={accountLink}>
-            <LogIn size={17} />
-            Sign in
+        <div className="account">
+          <button
+            className="inline profileLink"
+            onClick={() => open("My profile")}
+            aria-label="My profile"
+            title="My profile"
+          >
+            <Avatar member={s.me} />
+            <b>{s.me.name}</b>
+            <Camera size={16} />
+          </button>
+          <a aria-label="Sign out" title="Sign out" className="icon" href={accountLink} target="_top">
+            <LogOut size={18} />
           </a>
-        ) : (
-          <div className="account">
-            <button
-              className="inline profileLink"
-              onClick={() => open("My profile")}
-              aria-label="My profile"
-              title="My profile"
-            >
-              <Avatar member={s.me} />
-              <b>{s.me.name}</b>
-              <Camera size={16} />
-            </button>
-            <a aria-label="Sign out" title="Sign out" className="icon" href={accountLink} target="_top">
-              <LogOut size={18} />
-            </a>
-          </div>
-        )}
+        </div>
       </div>
     </>
   )
 }
 
 function Workspace() {
-  const { s, open, tab, go, guest, accountLink } = useApp()
+  const { s, open, tab, go } = useApp()
   const { start, end, name } = s.trip
   const Page = sections[tab][1]
   const when = [shortDate(start, !end || start.slice(0, 4) !== end.slice(0, 4)), shortDate(end, true)]
@@ -161,21 +129,14 @@ function Workspace() {
         <div className="mobileTop">
           <Logo />
           <ThemeSwitch />
-          {guest ? (
-            <a href={accountLink} target="_top" className="text">
-              Sign in
-            </a>
-          ) : (
-            <button onClick={() => open("Switch trip")} className="text">
-              Switch trip
-            </button>
-          )}
+          <button onClick={() => open("Switch trip")} className="text">
+            Switch trip
+          </button>
         </div>
         <header className="top">
           <div>
             <div className="headline">
               <h1>{tab === "Overview" ? name : tab}</h1>
-              {guest && <span className="badge">Sample trip</span>}
             </div>
             <div className="meta">
               {tab === "Overview" && when ? (
@@ -274,13 +235,12 @@ function Welcome() {
   )
 }
 
-type Props = { signed: boolean; display: string; accountLink: string }
-export default function Dashboard({ signed, display, accountLink }: Props) {
-  const guest = !signed
+type Props = { display: string; accountLink: string }
+export default function Dashboard({ display, accountLink }: Props) {
   const [avatar, setAvatar] = useState<number>()
-  const [s, setState] = useState<State | null>(() => (guest ? sample() : null))
+  const [s, setState] = useState<State | null>(null)
   const [tab, setTab] = useState<Tab>("Overview")
-  const [loading, setLoading] = useState(signed),
+  const [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [error, setError] = useState(""),
@@ -297,7 +257,11 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     setDialog(null)
     setError("")
     setInvite("")
-    sessionStorage.removeItem("bento-join")
+    try {
+      sessionStorage.removeItem("bento-join")
+    } catch {
+      /* Storage may be disabled. */
+    }
   }
   function go(key: Tab) {
     close()
@@ -308,8 +272,6 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     setInvite("")
     setError("")
     requestId.current = crypto.randomUUID()
-    if (guest && ["New trip", "Join trip", "My profile", "Record payment", "Request payment"].includes(title))
-      title = "Sign in"
     setDialog({ title, ...params })
   }
   async function load(id = "", quiet = false) {
@@ -326,7 +288,6 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
       return
     }
     go("Overview")
-    if (guest) return
     setLoading(true)
     load(id).catch((e) => {
       setError(e.message)
@@ -334,21 +295,15 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     })
   }
   useEffect(() => {
-    const fromLink = new URLSearchParams(location.hash.slice(1)).get("join")
-    if (fromLink) {
-      sessionStorage.setItem("bento-join", fromLink)
-      history.replaceState(null, "", location.pathname)
-    }
-    const code = sessionStorage.getItem("bento-join")
+    const code = inviteCode()
     if (code) open("Join trip", { code })
-    if (signed)
-      load().catch((e) => {
-        setLoading(false)
-        setError(e.message)
-      })
-  }, [signed])
+    load().catch((e) => {
+      setLoading(false)
+      setError(e.message)
+    })
+  }, [])
   useEffect(() => {
-    if (!s || guest || dialog || busy || loading || offline) return
+    if (!s || dialog || busy || loading || offline) return
     const refresh = () => {
       if (document.visibilityState === "visible")
         load(s.trip.id, true).catch(() => setToast("Couldn’t sync. Check your connection."))
@@ -359,7 +314,7 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
       clearInterval(clock)
       window.removeEventListener("focus", refresh)
     }
-  }, [s?.trip.id, guest, dialog, busy, loading, offline])
+  }, [s?.trip.id, dialog, busy, loading, offline])
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(""), 4000)
@@ -389,7 +344,6 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     }
   }
   useEffect(() => {
-    if (guest) return
     const network = () => {
       setOffline(!navigator.onLine)
       if (navigator.onLine) void syncQueue()
@@ -407,7 +361,7 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
       window.removeEventListener("offline", network)
       window.removeEventListener("beforeunload", warn)
     }
-  }, [guest, queue, s?.trip.id])
+  }, [queue, s?.trip.id])
   async function save(cmd: Command, file?: File) {
     if (working.current) return
     working.current = true
@@ -415,12 +369,6 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     setError("")
     let written = false
     try {
-      if (guest && s) {
-        setState(preview(s, cmd))
-        setToast("Sample updated. Changes reset on refresh.")
-        close()
-        return
-      }
       if (offline && s) {
         if (cmd.action !== "expense" || cmd.id || file) throw Error("Reconnect to save this change.")
         setQueue((q) => [
@@ -448,12 +396,21 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
         return
       }
       if (file && file.size > 5242880) throw Error("Receipts must be 5 MB or less.")
-      const post = (body: Command) =>
-        api<{ trip: string; id?: string; code?: string }>("", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Bento": "1" },
-          body: JSON.stringify({ trip: s?.trip.id, expectedMember: s?.me.id, ...body }),
+      const post = async ({ photo, ...body }: Command) => {
+        const data = JSON.stringify({
+          trip: s?.trip.id,
+          expectedMember: s?.me.id,
+          ...body,
+          crop: photo?.crop,
         })
+        const form = photo ? await bannerFiles(photo) : null
+        if (form) form.append("data", data)
+        return api<{ trip: string; id?: string; code?: string }>(form ? "?banner=upload" : "", {
+          method: "POST",
+          headers: form ? { "X-Bento": "1" } : { "Content-Type": "application/json", "X-Bento": "1" },
+          body: form ?? data,
+        })
+      }
       const result = await post({ ...cmd, requestId: requestId.current })
       written = true
       let notice = ""
@@ -497,6 +454,7 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
               request: "Payment requested",
               join: "Joined trip",
               create: "Trip created",
+              settings: "Trip updated",
               confirm: "Payment confirmed",
             } as Record<string, string>
           )[cmd.action] ||
@@ -519,7 +477,6 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
         s: s!,
         profile: s?.me ?? { id: "self", name: display || "Me", avatar },
         tab,
-        guest,
         offline,
         go,
         open,

@@ -1,7 +1,9 @@
 "use client"
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react"
 import { BedDouble, BusFront, Camera, Ellipsis, Plane, ShoppingBag, Utensils, X } from "lucide-react"
-import { type State, type Category, type Person } from "@/lib/model"
+import { type State, type Category, type Person, type Trip, tripBanner } from "@/lib/model"
+import { isPhoto } from "@/lib/banner"
+import type { Edit } from "./banner"
 import type { Transfer } from "@/lib/ledger"
 import type { Transaction } from "@/lib/report"
 import { currencies } from "@/lib/rates"
@@ -26,7 +28,6 @@ export type ModalName =
   | "Payment"
   | "Record payment"
   | "Request payment"
-  | "Sign in"
   | "Delete expense"
   | "Duplicate expense"
 export type Dialog = {
@@ -37,11 +38,10 @@ export type Dialog = {
   code?: string
   transaction?: Transaction
 }
-export type Command = { action: string; [key: string]: unknown }
+export type Command = { action: string; photo?: Edit; [key: string]: unknown }
 export type Context = {
   s: State
   profile: Person
-  guest: boolean
   busy: boolean
   offline: boolean
   display: string
@@ -75,6 +75,14 @@ export function person(s: State, id: string, self = true) {
 export function groupName(s: State, id: string) {
   const g = s.groups.find((x) => x.id === id)
   return g?.parent ? s.groups.find((x) => x.id === g.parent)?.name + " / " + g.name : (g?.name ?? "")
+}
+export const bannerUrl = (trip: Trip) => "/api?trip=" + trip.id + "&banner=" + trip.banner
+export function TripThumb({ trip }: { trip: Trip }) {
+  return isPhoto(trip.banner) ? (
+    <img className="thumb" alt="" src={bannerUrl(trip)} />
+  ) : (
+    <span className={"thumb " + tripBanner(trip)} />
+  )
 }
 export function Avatar({ member }: { member: Person }) {
   const { s } = useApp()

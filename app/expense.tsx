@@ -5,7 +5,6 @@ import { calculate, convert, splits, repeats, type Inputs, type Split } from "@/
 import { categories, today, type Draft, type Expense, type Category } from "@/lib/model"
 import type { Transaction } from "@/lib/report"
 import { readTotals } from "@/lib/receipt"
-import { quote } from "@/lib/rates"
 import { Currency, api, groupName, money, person, useApp } from "./ui"
 
 const toggle = (ids: string[], id: string) => (ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id])
@@ -22,7 +21,7 @@ export default function ExpenseForm({
   duplicate?: boolean
   transaction?: Transaction
 }) {
-  const { s, save, busy, guest, offline } = useApp()
+  const { s, save, busy, offline } = useApp()
   const me = s.me.id,
     prefs = s.me.preferences,
     prev = old?.draft,
@@ -38,9 +37,7 @@ export default function ExpenseForm({
   const [fx, setFx] = useState<{ rate: string; date: string; currency: string } | null>(null),
     [retry, refresh] = useState(0)
   const [failure, setFailure] = useState("")
-  const [people, setPeople] = useState(
-    transaction ? [me] : (prev?.people ?? prefs.people ?? (guest ? s.members.map((m) => m.id) : [me])),
-  )
+  const [people, setPeople] = useState(transaction ? [me] : (prev?.people ?? prefs.people ?? [me]))
   const [paid, setPaid] = useState<Inputs>(prev?.paid ?? {})
   const payers = Object.keys(prev?.paid ?? {})
   const [payer, setPayer] = useState(payers.length > 1 ? "multi" : (payers[0] ?? me))
@@ -93,7 +90,7 @@ export default function ExpenseForm({
     let active = true
     setFailure("")
     setFx(null)
-    const load = guest ? quote(currency) : api<{ rate: string; date: string }>("?rate=" + currency)
+    const load = api<{ rate: string; date: string }>("?rate=" + currency)
     load
       .then((data) => {
         if (active) setFx({ ...data, currency })
@@ -104,7 +101,7 @@ export default function ExpenseForm({
     return () => {
       active = false
     }
-  }, [manual, currency, held, retry, guest])
+  }, [manual, currency, held, retry])
 
   const data: Split = {
     currency,
@@ -289,7 +286,7 @@ export default function ExpenseForm({
             required
             type="date"
             readOnly={!!editing && old.draft.repeat !== "Never"}
-            defaultValue={editing ? prev!.date : (transaction?.date ?? (guest ? s.trip.end : today()))}
+            defaultValue={editing ? prev!.date : (transaction?.date ?? today())}
           />
         </label>
       </div>
@@ -459,93 +456,89 @@ export default function ExpenseForm({
             <input type="checkbox" checked={refund} onChange={(e) => setRefund(e.target.checked)} />
             This is a refund
           </label>
-          {!guest && (
-            <>
-              {!offline && (!editing || !old.receipt) && (
-                <label>
-                  <span className="inline">
-                    <ImagePlus size={16} />
-                    Receipt · Up to 5 MB
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/webp,image/jpeg,image/png"
-                    disabled={scanning}
-                    onChange={(e) => {
-                      setReceipt(e.target.files?.[0])
-                      suggest(undefined)
-                      setScanError("")
-                    }}
-                  />
-                </label>
-              )}
-              {receipt && (
-                <div className="scan">
-                  <button className="outline" type="button" disabled={scanning} onClick={() => scan(receipt)}>
-                    {scanning ? "Scanning…" : "Scan receipt"}
-                  </button>
-                  <small role="status">
-                    {scanError ||
-                      "English text recognition runs on your device. Check the currency, total and items before saving."}
-                  </small>
-                  {suggestion && (
-                    <div className="actions">
-                      {suggestion.amount && (
-                        <button type="button" className="text" onClick={() => setAmount(suggestion.amount)}>
-                          Use total {suggestion.amount}
-                        </button>
-                      )}
-                      {suggestion.items.length > 0 && (
-                        <button
-                          type="button"
-                          className="text"
-                          onClick={() => {
-                            setItems(suggestion.items.map((x) => ({ ...x, people })))
-                            setSplit("Items")
-                          }}
-                        >
-                          Use {suggestion.items.length} item lines
-                        </button>
-                      )}
-                    </div>
+          {!offline && (!editing || !old.receipt) && (
+            <label>
+              <span className="inline">
+                <ImagePlus size={16} />
+                Receipt · Up to 5 MB
+              </span>
+              <input
+                type="file"
+                accept="image/webp,image/jpeg,image/png"
+                disabled={scanning}
+                onChange={(e) => {
+                  setReceipt(e.target.files?.[0])
+                  suggest(undefined)
+                  setScanError("")
+                }}
+              />
+            </label>
+          )}
+          {receipt && (
+            <div className="scan">
+              <button className="outline" type="button" disabled={scanning} onClick={() => scan(receipt)}>
+                {scanning ? "Scanning…" : "Scan receipt"}
+              </button>
+              <small role="status">
+                {scanError ||
+                  "English text recognition runs on your device. Check the currency, total and items before saving."}
+              </small>
+              {suggestion && (
+                <div className="actions">
+                  {suggestion.amount && (
+                    <button type="button" className="text" onClick={() => setAmount(suggestion.amount)}>
+                      Use total {suggestion.amount}
+                    </button>
+                  )}
+                  {suggestion.items.length > 0 && (
+                    <button
+                      type="button"
+                      className="text"
+                      onClick={() => {
+                        setItems(suggestion.items.map((x) => ({ ...x, people })))
+                        setSplit("Items")
+                      }}
+                    >
+                      Use {suggestion.items.length} item lines
+                    </button>
                   )}
                 </div>
               )}
-              {!editing && (
-                <div className="pair">
-                  <label>
-                    Repeat
-                    <select value={repeat} onChange={(e) => setRepeat(e.target.value as Draft["repeat"])}>
-                      {repeats.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {repeat !== "Never" && (
-                    <label>
-                      Until
-                      <input type="date" name="until" required />
-                    </label>
-                  )}
-                </div>
-              )}
-              {editing && repeat !== "Never" && <input type="hidden" name="until" value={prev?.until} />}
+            </div>
+          )}
+          {!editing && (
+            <div className="pair">
+              <label>
+                Repeat
+                <select value={repeat} onChange={(e) => setRepeat(e.target.value as Draft["repeat"])}>
+                  {repeats.map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
               {repeat !== "Never" && (
-                <small>Repeats use this rate and post when the trip is opened. Up to 366 repeats.</small>
-              )}
-              {!offline && ["Equal", "Percent", "Shares"].includes(split) && (
-                <label className="check">
-                  <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                  Remember this split for this trip
+                <label>
+                  Until
+                  <input type="date" name="until" required />
                 </label>
               )}
-            </>
+            </div>
+          )}
+          {editing && repeat !== "Never" && <input type="hidden" name="until" value={prev?.until} />}
+          {repeat !== "Never" && (
+            <small>Repeats use this rate and post when the trip is opened. Up to 366 repeats.</small>
+          )}
+          {!offline && ["Equal", "Percent", "Shares"].includes(split) && (
+            <label className="check">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              Remember this split for this trip
+            </label>
           )}
         </div>
       </details>
       <div className="foot">
         <div>
-          <small>{guest ? "Sample · resets on refresh" : "Your budget share"}</small>
+          <small>Your budget share</small>
           <strong>{preview ? money(preview.shares[me] ?? 0) : "—"}</strong>
         </div>
         <button className="primary" disabled={!preview || !!problem || busy || scanning}>

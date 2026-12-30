@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { isPhoto } from "../lib/banner.ts"
 import { calculate, check, limit, minor, nextDate, repeats, splits } from "../lib/ledger.ts"
 import {
   banners,
@@ -257,25 +258,125 @@ export async function receiptKey(db: D1Database, account: string, trip: string, 
   return e.receipt
 }
 
-export async function mutate(db: D1Database, account: string, input: unknown): Promise<Result> {
+function checkJpeg(bytes: ArrayBuffer) {
+  const img = new Uint8Array(bytes)
+  check(
+    img[0] === 255 && img[1] === 216 && img[2] === 255 && img.at(-2) === 255 && img.at(-1) === 217,
+    "Choose a valid photo.",
+  )
+}
+
+const bannerKeys = (ref: string) => ["banners/" + ref, "sources/" + ref]
+
+export async function bannerKey(
+  db: D1Database,
+  account: string,
+  trip: string,
+  ref: string,
+  original: boolean,
+) {
+  const row = await db
+    .prepare(
+      `SELECT t.owner,m.id,t.banner FROM members m JOIN trips t ON t.id=m.trip
+    WHERE m.trip=? AND m.account=?`,
+    )
+    .bind(trip, account)
+    .first<{ id: string; owner: string; banner: string | null }>()
+  check(row && isPhoto(ref) && row.banner === ref && (!original || row.owner === row.id), denied)
+  return bannerKeys(ref)[original ? 1 : 0]
+}
+
+const cropSchema = z.object({
+  zoom: z.number().min(1).max(4),
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+})
+async function stageBanner(bucket: R2Bucket, files: FormData, ref: string, crop: unknown) {
+  const frame = cropSchema.parse(crop)
+  const image = files.get("image"),
+    source = files.get("source")
+  check(
+    image instanceof File &&
+      source instanceof File &&
+      image.type === "image/jpeg" &&
+      source.type === "image/jpeg" &&
+      image.size <= 1572864 &&
+      source.size <= 4194304,
+    "Choose a smaller JPEG, PNG or WebP photo.",
+  )
+  const view = await image.arrayBuffer(),
+    original = await source.arrayBuffer()
+  checkJpeg(view)
+  checkJpeg(original)
+  const [key, ownerKey] = bannerKeys(ref)
+  const httpMetadata = { contentType: "image/jpeg" }
+  await bucket.put(ownerKey, original, { httpMetadata, customMetadata: { crop: JSON.stringify(frame) } })
+  await bucket.put(key, view, { httpMetadata })
+}
+
+export async function mutate(
+  db: D1Database,
+  account: string,
+  input: unknown,
+  bucket?: R2Bucket,
+  files?: FormData,
+): Promise<Result> {
   const data = z.record(z.unknown()).parse(input)
   const action = required.parse(data.action)
   const id =
     data.requestId && ["expense", "payment", "request"].includes(action)
       ? uuid.parse(data.requestId)
       : crypto.randomUUID()
-  if (action === "create") {
+  check(!files || action === "create" || action === "settings", denied)
+  if (action === "create" || action === "settings") {
     const { name, start, end, currency, banner } = settings.parse(data)
-    const owner = crypto.randomUUID()
-    await db.batch([
-      db
-        .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
-        .bind(id, owner, name, start, end, currency, banner ?? null),
-      db
-        .prepare("INSERT INTO members(id,account,trip,name,budget) VALUES (?,?,?,?,?)")
-        .bind(owner, account, id, display.parse(data.display), budget(data.budget)),
-    ])
-    return { trip: id }
+    const create = action === "create",
+      trip = create ? id : uuid.parse(data.trip)
+    const current = create
+      ? { owner: crypto.randomUUID(), banner: null }
+      : await db
+          .prepare(
+            `SELECT t.owner,t.banner FROM trips t JOIN members m ON t.owner=m.id AND t.id=m.trip
+        WHERE t.id=? AND m.account=?`,
+          )
+          .bind(trip, account)
+          .first<{ owner: string; banner: string | null }>()
+    check(
+      current && (create || data.expectedMember === undefined || data.expectedMember === current.owner),
+      denied,
+    )
+    const prior = current.banner
+    if (!create && (data.expectedBanner !== undefined || (isPhoto(prior) && (files || banner !== undefined))))
+      check(data.expectedBanner === prior, stale)
+    const next = files ? "photo-" + crypto.randomUUID() : banner === undefined ? prior : banner
+    const replace = isPhoto(prior) && next !== prior
+    if ((files || replace) && !bucket) throw Error("Missing storage")
+    const statements = create
+      ? [
+          db
+            .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
+            .bind(trip, current.owner, name, start, end, currency, next),
+          db
+            .prepare("INSERT INTO members(id,account,trip,name,budget) VALUES (?,?,?,?,?)")
+            .bind(current.owner, account, trip, display.parse(data.display), budget(data.budget)),
+        ]
+      : [
+          db
+            .prepare(
+              "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=? WHERE id=? AND owner=? AND banner IS ?",
+            )
+            .bind(name, start, end, currency, next, trip, current.owner, prior),
+        ]
+    try {
+      if (files) await stageBanner(bucket!, files, next!, data.crop)
+      const [write] = await db.batch(statements)
+      check(write.meta.changes, stale)
+    } catch (error) {
+      if (files) await bucket!.delete(bannerKeys(next!))
+      throw error
+    }
+    if (replace) await bucket!.delete(bannerKeys(prior))
+    return { trip }
   }
   if (action === "join") {
     const code = uuid.parse(data.code)
@@ -330,17 +431,6 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
     await db
       .prepare("DELETE FROM members WHERE trip=? AND id=? AND account IS NULL")
       .bind(trip, uuid.parse(data.id))
-      .run()
-    return { trip }
-  }
-  if (action === "settings") {
-    await isOwner()
-    const { name, start, end, currency, banner } = settings.parse(data)
-    await db
-      .prepare(
-        "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=CASE WHEN ? THEN ? ELSE banner END WHERE id=?",
-      )
-      .bind(name, start, end, currency, Number(banner !== undefined), banner ?? null, trip)
       .run()
     return { trip }
   }
@@ -583,11 +673,7 @@ export async function saveAvatar(
 ) {
   const key = "avatars/" + crypto.randomUUID()
   if (bytes) {
-    const img = new Uint8Array(bytes)
-    check(
-      img[0] === 255 && img[1] === 216 && img[2] === 255 && img.at(-2) === 255 && img.at(-1) === 217,
-      "Choose a valid photo.",
-    )
+    checkJpeg(bytes)
     await bucket.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" } })
   }
   // Read and replace together so simultaneous uploads clean up only the previous object.

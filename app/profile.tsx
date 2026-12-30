@@ -2,25 +2,7 @@
 import { useEffect, useState } from "react"
 import { Avatar, useApp } from "./ui"
 
-async function squarePhoto(file: File) {
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 12 * 1024 * 1024)
-    throw Error("Choose a JPEG, PNG or WebP image up to 12 MB.")
-  const image = await createImageBitmap(file)
-  try {
-    const side = Math.min(image.width, image.height)
-    const canvas = document.createElement("canvas")
-    canvas.width = canvas.height = 384
-    const ctx = canvas.getContext("2d")!
-    ctx.fillStyle = "#fff"
-    ctx.fillRect(0, 0, 384, 384)
-    ctx.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 384, 384)
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.87))
-    if (!blob || blob.size > 262144) throw Error("Try a smaller photo.")
-    return new File([blob], "avatar.jpg", { type: "image/jpeg" })
-  } finally {
-    image.close()
-  }
-}
+import { preparePhoto } from "./photos"
 
 export default function ProfileForm() {
   const { profile, save, busy } = useApp()
@@ -42,7 +24,7 @@ export default function ProfileForm() {
     setReading(true)
     setError("")
     try {
-      setPhoto(await squarePhoto(file))
+      setPhoto(await preparePhoto(file, "avatar"))
     } catch (e) {
       setError(
         e instanceof DOMException ? "Couldn't read this image. Choose another photo." : (e as Error).message,

@@ -1,3 +1,4 @@
+import type { PhotoBanner } from "./banner.ts"
 import { balances, settle, type Split, type Repeat, type Transfer, type Amounts } from "./ledger.ts"
 
 export const categories = [
@@ -28,11 +29,11 @@ export type Trip = Named & {
   start: string
   end: string
   currency: string
-  banner?: Banner | null
+  banner?: Banner | PhotoBanner | null
 }
 export type Group = Named & { parent: string; creator: string; audience: string[] | null; version: number }
 
-export function tripBanner(trip: Pick<Trip, "banner" | "name" | "currency">): Banner {
+export function tripBanner(trip: Pick<Trip, "banner" | "name" | "currency">): Banner | PhotoBanner {
   return (
     trip.banner ?? (trip.currency === "JPY" || /japan|tokyo|kyoto|osaka/i.test(trip.name) ? "japan" : "coast")
   )

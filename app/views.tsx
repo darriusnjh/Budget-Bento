@@ -30,7 +30,19 @@ import {
   type Category,
 } from "@/lib/model"
 import { csv, byCategory, transactions, type Transaction } from "@/lib/report"
-import { Avatar, CategoryIcon, Empty, colors, groupName, money, person, shortDate, useApp } from "./ui"
+import { isPhoto } from "@/lib/banner"
+import {
+  Avatar,
+  bannerUrl,
+  CategoryIcon,
+  Empty,
+  colors,
+  groupName,
+  money,
+  person,
+  shortDate,
+  useApp,
+} from "./ui"
 
 const active = (rows: Entry[]) => rows.filter((e): e is Expense => !e.deleted && e.kind === "expense")
 
@@ -39,8 +51,10 @@ function Budget() {
   const limit = s.me.budget,
     remaining = limit - s.spent
   const used = limit ? Math.max(0, Math.min(100, (s.spent / limit) * 100)) : 0
+  const photo = isPhoto(s.trip.banner)
   return (
-    <section className={"budget " + tripBanner(s.trip)}>
+    <section className={"budget " + (photo ? "customPhoto" : tripBanner(s.trip))}>
+      {photo && <img alt="" className="bannerPhoto" src={bannerUrl(s.trip)} />}
       {s.trip.owner === s.me.id && (
         <button
           type="button"
@@ -345,7 +359,7 @@ function Import() {
   )
 }
 export function Expenses() {
-  const { s, guest } = useApp()
+  const { s } = useApp()
   const [q, set] = useState(""),
     [cat, category] = useState(""),
     [group, choose] = useState(""),
@@ -410,7 +424,7 @@ export function Expenses() {
           <input type="date" value={until} onChange={(e) => end(e.target.value)} />
         </label>
       </div>
-      {!guest && <Import />}
+      <Import />
       <div className="between subhead">
         <span>{rows.length} expenses</span>
         <span>My share · {money(rows.reduce((n, e) => n + (e.shares[s.me.id] || 0), 0))}</span>

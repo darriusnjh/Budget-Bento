@@ -448,15 +448,6 @@ main > * {
 .meta button:hover {
   color: var(--red);
 }
-.badge {
-  padding: 4px 9px;
-  color: var(--muted);
-  background: var(--subtle);
-  font-size: 0.77rem;
-  font-weight: 540;
-  border-radius: 6px;
-  white-space: nowrap;
-}
 .topRight {
   gap: 24px;
 }
@@ -855,7 +846,7 @@ fieldset {
 legend {
   padding-bottom: 9px;
 }
-input:not([type="checkbox"]),
+input:not([type="checkbox"], [type="range"]),
 textarea,
 select {
   display: block;
@@ -1396,9 +1387,6 @@ td:first-child {
   h2 {
     font-size: 1.09rem;
   }
-  .badge {
-    font-size: 0.75rem;
-  }
   .budgetText {
     padding: 22px;
     min-height: 184px;
@@ -1634,9 +1622,6 @@ td:first-child {
   .mobileNav .fab {
     flex-basis: 43px;
     min-height: 43px;
-  }
-  .badge {
-    font-size: 0.72rem;
   }
   .headline {
     gap: 8px;
@@ -1906,5 +1891,197 @@ td:first-child {
   }
   .visibility small {
     font-size: 0.81rem;
+  }
+}
+
+main.signIn {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 76px 20px;
+  margin: 0;
+}
+.signIn .theme {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+}
+.signIn .panel {
+  width: min(100%, 448px);
+  overflow: hidden;
+  padding: 0;
+  border-radius: 24px;
+  text-align: center;
+  box-shadow: 0 10px 42px #12233a0c;
+}
+.signInArt {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.appMark {
+  display: block;
+  position: relative;
+  margin: -31px auto 0;
+  border: 5px solid var(--surface);
+  background: var(--surface);
+  border-radius: 20px;
+}
+.signInText {
+  padding: 13px clamp(22px, 7vw, 46px) 30px;
+}
+.signIn h1 {
+  font-size: 1.95rem;
+  letter-spacing: -0.045em;
+}
+.signIn p {
+  max-width: 290px;
+  margin: 11px auto 25px;
+  font-size: 1rem;
+}
+.signIn .primary {
+  font-size: 1rem;
+  min-height: 50px;
+}
+.signIn small {
+  justify-content: center;
+  margin-top: 19px;
+  gap: 6px;
+}
+@media (max-width: 440px) {
+  main.signIn {
+    padding-inline: 16px;
+  }
+  .signIn .theme {
+    top: 12px;
+    right: 14px;
+  }
+  .signIn h1 {
+    font-size: 1.8rem;
+  }
+}
+
+.thumb {
+  object-fit: cover;
+}
+.budget.customPhoto {
+  display: flex;
+  align-items: center;
+  --cream: #fff3e5;
+}
+.budget.customPhoto:before {
+  display: none;
+}
+.customPhoto .budgetText {
+  width: 41%;
+}
+.customPhoto .changeBanner {
+  bottom: unset;
+  top: 24px;
+  right: 24px;
+}
+.bannerField:disabled canvas {
+  pointer-events: none;
+}
+.bannerPhoto {
+  display: block;
+  order: 1;
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  margin: 14px 14px 14px 0;
+  border-radius: 12px;
+  aspect-ratio: 3;
+}
+.bannerField .actions {
+  gap: 9px;
+}
+.bannerField .outline {
+  padding-inline: 12px;
+}
+.bannerField .photoPicker {
+  flex: 1;
+}
+.bannerField summary {
+  font-size: 0.9rem;
+}
+.bannerField .bannerPicker {
+  margin-top: 8px;
+}
+.cropEditor {
+  min-width: 0;
+}
+.cropEditor canvas,
+.currentBanner {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3;
+  border-radius: 12px;
+}
+.cropEditor canvas {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  background: var(--subtle);
+}
+.cropEditor canvas:active {
+  cursor: grabbing;
+}
+.cropEditor .between {
+  margin: 6px 0;
+}
+.cropSlider {
+  grid-template-columns: 5.25rem minmax(0, 1fr) 3.35rem;
+  align-items: center;
+  font-size: 0.88rem;
+}
+.cropSlider input {
+  accent-color: var(--red);
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  margin: 0;
+}
+.cropSlider output {
+  text-align: right;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+}
+.cropEditor > small {
+  display: block;
+  margin-top: 7px;
+}
+@media (max-width: 740px) {
+  .customPhoto .changeBanner {
+    top: 12px;
+    right: 12px;
+  }
+  .budget.customPhoto {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .customPhoto .budgetText {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    min-height: 0;
+    padding: 20px;
+  }
+  .bannerPhoto {
+    width: 100%;
+    height: auto;
+    flex: none;
+    margin: 0;
+    border-radius: 0;
+  }
+}
+@media (max-width: 420px) {
+  .bannerField .outline {
+    padding-inline: 9px;
+    font-size: 0.85rem;
+  }
+  .bannerField .actions {
+    gap: 7px;
   }
 }
