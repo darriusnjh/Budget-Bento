@@ -465,6 +465,9 @@ export function Settle() {
         {s.plan.map((t) => {
           const sent = t.from === s.me.id,
             id = sent ? t.to : t.from
+          const request = payments.find(
+            (p) => p.status === "requested" && p.from === t.from && p.to === t.to && p.total === t.total,
+          )
           return (
             <div className="personRow" key={id}>
               <Avatar member={s.members.find((m) => m.id === id)!} />
@@ -474,9 +477,13 @@ export function Settle() {
               </span>
               <button
                 className="outline"
-                onClick={() => open(sent ? "Record payment" : "Request payment", { transfer: t })}
+                onClick={() =>
+                  request
+                    ? open("Payment", { id: request.id })
+                    : open(sent ? "Record payment" : "Request payment", { transfer: t })
+                }
               >
-                {sent ? "Record payment" : "Request"}
+                {request ? "View request" : sent ? "Record payment" : "Request"}
               </button>
             </div>
           )

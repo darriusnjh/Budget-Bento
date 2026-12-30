@@ -11,7 +11,7 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 3. In **Travellers**, create a separate invite link for each friend. Share privately. The first signed-in person to redeem the link gets the place. Links expire after seven days and the organiser can revoke unused links.
 4. Add stops and outings under **Itinerary**. A trip might contain Madrid, a museum day and the entry tickets. Group names are visible to the whole trip. Keep private details in the expense.
 5. Choose **Add expense**. Real bills start as personal unless you saved a different default. Select the payer and everyone in the split. Only those people can read the bill, its activity and any receipt. A bill's author can edit, delete and restore it. Make a new bill to change the audience.
-6. Open **Settle up**. Only your part of the trip's minimum-transfer plan appears. Record money you actually sent. The recipient confirms it. Payment requests can include an optional [PayPal.Me](https://www.paypal.com/sg/cshelp/article/what-is-paypalme-help432) username. Verify the recipient before paying. The app does not initiate, verify or process external transfers.
+6. Open **Settle up**. Only your part of the trip's minimum-transfer plan appears. Record money you actually sent. The recipient confirms it. A matching open request is reused for the same travellers and amount, so the transfer is recorded once. Payment requests can include an optional [PayPal.Me](https://www.paypal.com/sg/cshelp/article/what-is-paypalme-help432) username. Verify the recipient before paying. The app does not initiate, verify or process external transfers.
 
 ## How the numbers work
 

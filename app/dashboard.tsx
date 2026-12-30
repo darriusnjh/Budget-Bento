@@ -401,7 +401,7 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
         api<{ trip: string; id?: string; code?: string }>("", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Bento": "1" },
-          body: JSON.stringify({ trip: s?.trip.id, ...body }),
+          body: JSON.stringify({ trip: s?.trip.id, expectedMember: s?.me.id, ...body }),
         })
       const result = await post({ ...cmd, requestId: requestId.current })
       written = true

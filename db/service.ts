@@ -9,6 +9,7 @@ import {
   type Expense,
   type Group,
   type Person,
+  type Payment,
   type State,
   type TripSummary,
 } from "../lib/model.ts"
@@ -79,18 +80,51 @@ async function update(db: D1Database, trip: string, e: Entry) {
     .run()
   check(meta.changes, stale)
 }
-async function insert(db: D1Database, trip: string, e: Entry) {
+async function insertPayment(db: D1Database, trip: string, e: Payment) {
+  // Match inside the write so a simultaneous request and report cannot create two payments.
+  const matches = `SELECT id,data,version FROM entries WHERE trip=? AND
+    (id=? OR json_extract(data,'$.reportedId')=? OR
+     (json_extract(data,'$.status') IN ('requested','pending')
+       AND json_extract(data,'$.from')=? AND json_extract(data,'$.to')=? AND json_extract(data,'$.total')=?))`
+  const args = [trip, e.id, e.id, e.from, e.to, e.total]
+  const { meta } = await db
+    .prepare(
+      `INSERT INTO entries(id,trip,data,version)
+    SELECT ?,?,?,1 WHERE NOT EXISTS (${matches}) ON CONFLICT(id) DO NOTHING`,
+    )
+    .bind(e.id, trip, JSON.stringify(e), ...args)
+    .run()
+  if (meta.changes) return { trip, id: e.id }
+  const row = await db
+    .prepare(matches)
+    .bind(...args)
+    .first<Row>()
+  check(row, stale)
+  const prior = decode(row)
+  check(
+    prior.kind === "payment" && prior.from === e.from && prior.to === e.to && prior.total === e.total,
+    stale,
+  )
+  if (prior.reportedId === e.id || (prior.id === e.id && prior.author === e.author))
+    return { trip, id: prior.id }
+  check(prior.status === "requested", "An identical payment is already awaiting confirmation.")
+  if (e.status === "pending") {
+    prior.status = "pending"
+    prior.reportedId = e.id
+    prior.history.push(e.history[0])
+    await update(db, trip, prior)
+  }
+  return { trip, id: prior.id }
+}
+async function insert(db: D1Database, trip: string, e: Expense) {
   const { meta } = await db
     .prepare("INSERT INTO entries(id,trip,data,version) VALUES (?,?,?,1) ON CONFLICT(id) DO NOTHING")
     .bind(e.id, trip, JSON.stringify(e))
     .run()
   if (meta.changes) return
   const prior = await entry(db, trip, e.id, e.author)
-  check(prior.author === e.author && !prior.deleted && prior.kind === e.kind, denied)
-  if (prior.kind === "expense" && e.kind === "expense")
-    check(JSON.stringify(prior.draft) === JSON.stringify(e.draft), stale)
-  else if (prior.kind === "payment" && e.kind === "payment")
-    check(prior.total === e.total && prior.from === e.from && prior.to === e.to, stale)
+  check(prior.author === e.author && !prior.deleted && prior.kind === "expense", denied)
+  check(JSON.stringify(prior.draft) === JSON.stringify(e.draft), stale)
 }
 
 // Materialize each due occurrence just once, even if two devices open the trip together.
@@ -382,7 +416,7 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
             .regex(/^[A-Za-z0-9]{1,20}$/, "Enter the PayPal.Me username only.")
             .parse(data.paypal)
         : undefined
-    await insert(db, trip, {
+    return insertPayment(db, trip, {
       id,
       version: 1,
       kind: "payment",
@@ -395,7 +429,6 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
       status: sent ? "pending" : "requested",
       history: [{ time, by, action: sent ? "Reported payment" : "Requested payment" }],
     })
-    return { trip, id }
   }
   check(old, denied)
   let label: string

@@ -270,20 +270,26 @@ test("each payment path uses a matching open request once", async () => {
   assert.equal(duplicate.id, id)
   const sent = await send("second", "payment", { to: a, amount: "15" })
   assert.equal(sent.id, id)
-  assert.equal((await view("owner")).entries.filter(e => e.kind === "payment").length, 1)
+  assert.equal((await view("owner")).entries.filter((e) => e.kind === "payment").length, 1)
   assert.deepEqual((await view("owner")).plan, [])
   await assert.rejects(send("second", "payment", { to: a, amount: "15" }))
   await send("owner", "confirm", { id, version: 2 })
   assert.equal((await view("second")).net, 0)
 })
-test("splitting a private chain reveals a transfer, but neither unrelated bill",async()=>{
-  const {view,a,b,c,post}=await setup()
-  await post({title:"First",people:[b],paid:{[a]:"20"}})
-  await post({title:"Second",people:[c],paid:{[b]:"20"}},"second")
-  const expected=[{from:c,to:a,total:3000}]
-  assert.deepEqual((await view("other")).plan,expected)
-  assert.deepEqual((await view("owner")).plan,expected)
-  assert.deepEqual((await view("second")).plan,[])
-  assert.deepEqual((await view("owner")).entries.map(e=>e.draft.title),["First"])
-  assert.deepEqual((await view("other")).entries.map(e=>e.draft.title),["Second"])
+test("splitting a private chain reveals a transfer, but neither unrelated bill", async () => {
+  const { view, a, b, c, post } = await setup()
+  await post({ title: "First", people: [b], paid: { [a]: "20" } })
+  await post({ title: "Second", people: [c], paid: { [b]: "20" } }, "second")
+  const expected = [{ from: c, to: a, total: 3000 }]
+  assert.deepEqual((await view("other")).plan, expected)
+  assert.deepEqual((await view("owner")).plan, expected)
+  assert.deepEqual((await view("second")).plan, [])
+  assert.deepEqual(
+    (await view("owner")).entries.map((e) => e.draft.title),
+    ["First"],
+  )
+  assert.deepEqual(
+    (await view("other")).entries.map((e) => e.draft.title),
+    ["Second"],
+  )
 })

@@ -42,7 +42,12 @@ export type Expense = Base & {
   receipt?: string
 }
 export type Payment = Base &
-  Transfer & { kind: "payment"; paypal?: string; status: "pending" | "confirmed" | "cancelled" | "requested" }
+  Transfer & {
+    kind: "payment"
+    paypal?: string
+    reportedId?: string
+    status: "pending" | "confirmed" | "cancelled" | "requested"
+  }
 export type Entry = Expense | Payment
 export type Preferences = {
   people?: string[]
