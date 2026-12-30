@@ -205,6 +205,33 @@ try {
   assert.deepEqual((await json("cara")).entries, [])
   assert.equal((await json("bob")).spent, 1645)
   assert.equal((await json("anne")).net, 1645)
+  const c = (await json("cara")).me.id
+  const currentBill = (await json("anne")).entries[0]
+  const changeSplit = (version, people) => ({
+    action: "expense",
+    trip,
+    id,
+    version,
+    draft: { ...currentBill.draft, people },
+  })
+  await json("bob", { action: "comment", trip, id, text: "Original lunch group only" })
+  assert.equal((await call("bob", "/api", changeSplit(3, [a, c]))).status, 400)
+  await json("anne", changeSplit(3, [a, c]))
+  assert.equal((await call("bob", url)).status, 400)
+  assert.deepEqual((await json("bob")).entries, [])
+  const added = await json("cara")
+  assert.equal(added.entries[0].id, id)
+  assert.equal(added.entries[0].draft.group, "")
+  assert.doesNotMatch(JSON.stringify(added), /Original lunch group only|Rooftop/)
+  assert.equal(added.spent, 1645)
+  assert.deepEqual(Buffer.from(await (await call("cara", url)).arrayBuffer()), bytes)
+  await json("anne", changeSplit(4, [a, b]))
+  assert.equal((await call("cara", url)).status, 400)
+  assert.equal((await call("bob", url)).status, 200)
+  assert.equal(
+    (await json("bob")).entries[0].history.some((x) => x.text === "Original lunch group only"),
+    true,
+  )
   const request = await json("anne", { action: "request", trip, to: b, amount: "16.45" })
   const report = { action: "payment", trip, to: a, amount: "16.45", requestId: crypto.randomUUID() }
   const payment = await json("bob", report)
@@ -282,7 +309,7 @@ try {
   for (const link of [url, tripPhoto, sharedAvatar]) assert.equal((await call("bob", link)).status, 200)
   assert.equal((await call("cara", url)).status, 400)
   console.log(
-    "Worker checks passed: itinerary deletion, trip recovery, private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
+    "Worker checks passed: split edits, receipt access changes, comment privacy, itinerary deletion, trip recovery, private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

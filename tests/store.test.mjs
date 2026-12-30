@@ -119,7 +119,7 @@ test("membership alone confers no expense, receipt, comment or history access, e
   await assert.rejects(send("owner", "delete", { id, version: 2 }))
   await assert.rejects(receiptKey(db, "owner", trip, id))
 })
-test("server recalculates shares, rejects outsiders, stale writes and disclosure via edits", async () => {
+test("server recalculates shares and rejects outsiders, stale writes and unauthorised split edits", async () => {
   const { send, view, post, a, b, c, draft } = await setup()
   await assert.rejects(post({ people: [b], paid: { [b]: "20" } }))
   await assert.rejects(post({ people: [a, crypto.randomUUID()] }))
@@ -128,7 +128,13 @@ test("server recalculates shares, rejects outsiders, stale writes and disclosure
   const { id } = await post({ total: 999999, shares: { [b]: 1 } })
   assert.equal((await view("second")).spent, 1500)
   await assert.rejects(send("second", "expense", { draft, id, version: 1 }))
-  await assert.rejects(send("owner", "expense", { draft: { ...draft, people: [a, c] }, id, version: 1 }))
+  await assert.rejects(send("second", "expense", { draft: { ...draft, people: [b, c] }, id, version: 1 }))
+  await assert.rejects(
+    send("owner", "expense", { draft: { ...draft, people: [a, crypto.randomUUID()] }, id, version: 1 }),
+  )
+  await assert.rejects(
+    send("owner", "expense", { draft: { ...draft, people: [b, c], paid: { [b]: "20" } }, id, version: 1 }),
+  )
   await send("owner", "expense", { draft: { ...draft, rate: "2" }, id, version: 1 })
   await assert.rejects(send("owner", "expense", { draft, id, version: 1 }))
   await send("owner", "delete", { id, version: 2 })
@@ -136,6 +142,102 @@ test("server recalculates shares, rejects outsiders, stale writes and disclosure
   await send("owner", "restore", { id, version: 3 })
   assert.equal((await view("second")).spent, 2000)
 })
+test("editing a split moves the same bill, shares and debt to the current travellers only", async () => {
+  const { trip, send, view, post, a, b, c, draft } = await setup()
+  await send("second", "expedition", { name: "My flights", trips: [trip], budget: "90" })
+  await send("other", "expedition", { name: "Break", trips: [trip], budget: "100" })
+  const { id } = await post()
+  const edit = (version, people, extra = {}) =>
+    send("owner", "expense", { id, version, draft: { ...draft, people, ...extra } })
+  await edit(1, [a, b, c])
+  assert.equal((await view("owner")).net, 2000)
+  assert.equal((await view("second")).spent, 1000)
+  assert.equal((await view("other")).expeditions[0].spent, 1000)
+  await assert.rejects(edit(1, [a]))
+  await edit(2, [a, c], { split: "Exact", weights: { [a]: "5", [c]: "15" } })
+  const left = await view("second")
+  assert.deepEqual(left.entries, [])
+  assert.equal(left.spent, 0)
+  assert.equal(left.net, 0)
+  assert.equal(left.expeditions[0].spent, 0)
+  assert.deepEqual(left.plan, [])
+  assert.doesNotMatch(JSON.stringify(left), /Hidden lunch|Quiet table/)
+  await assert.rejects(send("second", "comment", { id, text: "No longer involved" }))
+  const current = await view("other")
+  assert.equal(current.entries.length, 1)
+  assert.equal(current.entries[0].id, id)
+  assert.equal(current.entries[0].version, 3)
+  assert.equal(current.spent, 2250)
+  assert.equal(current.expeditions[0].spent, 2250)
+  assert.deepEqual(current.plan, [{ from: c, to: a, total: 2250 }])
+  assert.equal((await view("owner")).spent, 750)
+  await edit(3, [a])
+  assert.deepEqual((await view("other")).entries, [])
+  assert.equal((await view("owner")).spent, 3000)
+})
+
+test("an edited bill keeps previous discussions private across removals and rejoining", async () => {
+  const { send, view, post, a, b, c, draft } = await setup()
+  const { id } = await post()
+  await send("second", "comment", { id, text: "Original discussion" })
+  const edit = (version, people) => send("owner", "expense", { id, version, draft: { ...draft, people } })
+  await edit(2, [a, c])
+  const bill = async (who) => (await view(who)).entries[0]
+  const comments = async (who) => (await bill(who)).history.flatMap((h) => (h.text ? [h.text] : []))
+  assert.deepEqual(await comments("other"), [])
+  assert.equal((await bill("other")).history.length, 1)
+  assert.equal((await bill("other")).draft.note, draft.note)
+  await send("other", "comment", { id, text: "New discussion" })
+  await edit(4, [a, b, c])
+  await send("owner", "comment", { id, text: "For everyone" })
+  assert.deepEqual(await comments("owner"), ["Original discussion", "New discussion", "For everyone"])
+  assert.deepEqual(await comments("second"), ["Original discussion", "For everyone"])
+  assert.deepEqual(await comments("other"), ["New discussion", "For everyone"])
+  assert.ok((await bill("second")).history.every((h) => !("audience" in h)))
+})
+
+test("a payer still has access after leaving the split and loses it when replaced", async () => {
+  const { send, view, post, a, b, c, draft } = await setup()
+  const { id } = await post({ paid: { [b]: "20" } })
+  const edit = (version, paid) =>
+    send("owner", "expense", { id, version, draft: { ...draft, people: [a], paid } })
+  await edit(1, { [b]: "20" })
+  const payer = await view("second")
+  assert.equal(payer.entries.length, 1)
+  assert.equal(payer.spent, 0)
+  assert.equal(payer.net, 3000)
+  await edit(2, { [a]: "12", [c]: "8" })
+  assert.deepEqual((await view("second")).entries, [])
+  assert.equal((await view("other")).net, 1200)
+  assert.equal((await view("other")).spent, 0)
+  assert.equal((await view("owner")).net, -1200)
+})
+
+test("changing participants keeps the original quote and confirmed repayments intact", async (t) => {
+  const { send, post, view, a, b, c, draft } = await setup()
+  const date = new Date().toISOString().slice(0, 10)
+  const fx = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ base: "EUR", quote: "SGD", rate: 1.5, date }),
+  )
+  const { id } = await post({ source: "Live" })
+  const payment = await send("second", "payment", { to: a, amount: "15" })
+  await send("owner", "confirm", { id: payment.id, version: 1 })
+  await send("owner", "expense", { id, version: 1, draft: { ...draft, source: "Live", people: [a, c] } })
+  const owner = await view("owner")
+  const paid = await view("second")
+  assert.equal(fx.mock.callCount(), 1)
+  assert.equal(owner.entries.find((e) => e.id === id).draft.rateDate, date)
+  assert.equal(owner.net, 0)
+  assert.equal(paid.spent, 0)
+  assert.deepEqual(
+    paid.entries.map((e) => e.id),
+    [payment.id],
+  )
+  assert.equal(paid.entries[0].status, "confirmed")
+  assert.equal(paid.net, 1500)
+  assert.deepEqual((await view("other")).plan, [{ from: c, to: b, total: 1500 }])
+})
+
 test("payment proposals require the other party to confirm and never spend the budget twice", async () => {
   const { send, view, a, post } = await setup()
   await post()

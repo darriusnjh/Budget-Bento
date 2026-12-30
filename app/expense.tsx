@@ -2,7 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { Check, ImagePlus, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { calculate, convert, splits, repeats, type Inputs, type Split } from "@/lib/ledger"
-import { categories, today, type Draft, type Expense, type Category } from "@/lib/model"
+import { categories, expenseParties, today, type Draft, type Expense, type Category } from "@/lib/model"
 import type { Transaction } from "@/lib/report"
 import { readTotals } from "@/lib/receipt"
 import { Currency, api, groupName, money, person, useApp } from "./ui"
@@ -133,6 +133,17 @@ export default function ExpenseForm({
       problem = (error as Error).message
     }
   }
+  const before = editing && preview ? expenseParties(old) : []
+  const after = editing && preview ? expenseParties(preview) : []
+  const added = after
+    .filter((id) => !before.includes(id))
+    .map((id) => person(s, id))
+    .join(", ")
+  const removed = before
+    .filter((id) => !after.includes(id))
+    .map((id) => person(s, id))
+    .join(", ")
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!preview || problem || busy) return
@@ -355,7 +366,21 @@ export default function ExpenseForm({
           </div>
         )}
         {chips(people, setPeople)}
-        {editing && <small>For a different group, duplicate this expense to keep its history private.</small>}
+        {!problem && (added || removed) && (
+          <div className="info" role="status">
+            {added && (
+              <span>
+                <b>{added}</b> will see the bill, including any notes and receipt. Earlier comments stay
+                private.
+              </span>
+            )}
+            {removed && (
+              <span>
+                <b>{removed}</b> will lose access to this bill.
+              </span>
+            )}
+          </div>
+        )}
         {units[split] &&
           people.map((id) => (
             <label key={id} className="line">

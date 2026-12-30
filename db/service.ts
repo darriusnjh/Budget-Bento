@@ -790,7 +790,7 @@ export async function mutate(
       draft: { ...d, rateDate },
       ...calculate(d),
       receipt: old?.receipt,
-      history: [...(old?.history ?? []), { time, by, action: old ? "Edited expense" : "Added expense" }],
+      history: old?.history ?? [],
     }
     const ids = await people(),
       involved = parties(record)
@@ -798,10 +798,15 @@ export async function mutate(
       involved.includes(by) && involved.every((p) => ids.includes(p)),
       "Include yourself as a payer or participant and use only trip members.",
     )
-    check(
-      !old || parties(old).join() === involved.join(),
-      "To change who can see a bill, delete it and add a new one.",
-    )
+    const previous = old && parties(old)
+    const changed = previous && previous.join() !== involved.join()
+    // Freeze each earlier event's audience once, including on bills saved before split editing.
+    if (changed) for (const event of record.history) event.audience ??= previous
+    record.history.push({
+      time,
+      by,
+      action: changed ? "Changed expense participants" : old ? "Edited expense" : "Added expense",
+    })
     if (old) await update(db, trip, record)
     else await insert(db, trip, record)
     return { trip, id: record.id }

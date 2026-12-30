@@ -49,7 +49,7 @@ export type Draft = Split & {
   repeat: Repeat
   until?: string
 }
-type Change = { by: string; time: number; action: string; text?: string }
+type Change = { by: string; time: number; action: string; text?: string; audience?: string[] }
 type Base = {
   id: string
   version: number
@@ -101,10 +101,9 @@ export type State = Overview & {
 }
 
 export const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
-export const parties = (e: Entry) =>
-  e.kind === "payment"
-    ? [e.from, e.to]
-    : [...new Set([...Object.keys(e.payers), ...Object.keys(e.shares)])].sort()
+export const expenseParties = (e: Pick<Expense, "payers" | "shares">) =>
+  [...new Set([...Object.keys(e.payers), ...Object.keys(e.shares)])].sort()
+export const parties = (e: Entry) => (e.kind === "payment" ? [e.from, e.to] : expenseParties(e))
 
 export function personalLedger(rows: Entry[], id: string) {
   const { net = 0, spent = 0 } = balances(rows)[id] ?? {}
@@ -118,6 +117,12 @@ export function personalLedger(rows: Entry[], id: string) {
     net,
     entries: rows
       .filter((e) => parties(e).includes(id))
+      .map((e) => ({
+        ...e,
+        history: e.history.flatMap(({ audience, ...event }) =>
+          !audience || audience.includes(id) ? [event] : [],
+        ),
+      }))
       .sort((a, b) => b.date.localeCompare(a.date) || b.history[0].time - a.history[0].time),
     plan: plan.filter((x) => x.from === id || x.to === id),
   }

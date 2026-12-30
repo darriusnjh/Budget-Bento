@@ -10,8 +10,15 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 2. Choose **New trip**, select a banner, pick a default spending currency and enter your own SGD limit. Each member sets their own budget.
 3. In **Travellers**, create a separate invite link for each friend. Share privately. The first signed-in person to redeem the link gets the place. Links expire after seven days and the organiser can revoke unused links.
 4. Open **Itinerary** (under **More** on phones). Choose **Add stop**, then **Add outing** inside a stop. For example, group a museum visit under Madrid and file the entry tickets under that outing. Use **Who can see this?** when creating or editing either level.
-5. Choose **Add expense**. Real bills start as personal unless you saved a different default. Select the payer and everyone in the split. Only those people can read the bill, its activity and any receipt. A bill's author can edit, delete and restore it. Make a new bill to change the audience.
+5. Choose **Add expense**. Real bills start as personal unless you saved a different default. Select the payer and everyone in the split. Only the payers and people in the split can see the expense. Its author can edit, delete and restore it.
 6. Open **Settle up**. Only your part of the trip's minimum-transfer plan appears. Record money you actually sent. The recipient confirms it. A matching open request is reused for the same travellers and amount, so the transfer is recorded once. Payment requests can include an optional [PayPal.Me](https://www.paypal.com/sg/cshelp/article/what-is-paypalme-help432) username. Verify the recipient before paying. The app does not initiate, verify or process external transfers.
+
+## Change who shares a bill
+
+Open an expense you created, choose **Edit**, then change **Split between** or **Paid by** and select **Save changes**. You must stay on the bill as a payer or participant. If you use exact amounts, percentages or itemised shares, update the amounts or items for the new group.
+
+- Check who gains or loses access before saving. New participants see the current bill, notes and receipt. Earlier comments remain visible only to people who were involved when they were written and still have access. Removing someone from the split keeps their access if they also paid.
+- The same expense updates everyone's spending, balances and settlement suggestions. Split changes keep the saved exchange rate and any confirmed repayments. To change an existing recurring expense, edit the original bill for future repeats. Already posted repeats are separate expenses.
 
 ## Group trips into an expedition
 
