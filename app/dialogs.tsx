@@ -73,6 +73,10 @@ function Details({e}:{e:Entry}){
       <h3>{person(s,e.from)} to {person(s,e.to)} · {money(e.total)}</h3>
       <p>{shortDate(e.date,true)} · {e.status}</p>
       {e.status==="pending"&&e.to===me&&<button className="primary" disabled={busy} onClick={()=>action("confirm")}>Confirm I received {money(e.total)}</button>}
+      {e.status==="requested"&&e.from===me&&e.paypal&&<div className="info">
+        <p>Verify @{e.paypal}, the amount and any fees before paying. Report the payment here after sending.</p>
+        <a className="outline" target="_blank" rel="noopener noreferrer" href={"https://paypal.me/"+e.paypal+"/"+(e.total/100).toFixed(2)+"SGD"}>Open PayPal.Me</a>
+      </div>}
       {e.status==="requested"&&e.from===me&&<button className="primary" disabled={busy} onClick={()=>action("sent")}>I sent {money(e.total)}</button>}
       {(e.status==="pending"||e.status==="requested")&&<button className="outline" disabled={busy} onClick={()=>action("cancel")}>{e.author===me?"Cancel":"Decline"}</button>}
     </>}
@@ -98,7 +102,7 @@ export function DialogBody({dialog:d}:{dialog:Dialog}){
       <BudgetInput value={s.me.budget}/><p>Your share counts toward this budget even when a friend pays. Repaying them won’t count it twice.</p>
       <button className="primary" disabled={busy}>Save budget</button></form>
     case "Travellers":return <Travellers/>
-    case "Add expense":case "Edit expense":case "Duplicate expense":return <ExpenseForm old={e?.kind==="expense"?e:undefined} group={d.group} duplicate={d.title==="Duplicate expense"}/>
+    case "Add expense":case "Edit expense":case "Duplicate expense":return <ExpenseForm old={e?.kind==="expense"?e:undefined} group={d.group} transaction={d.transaction} duplicate={d.title==="Duplicate expense"}/>
     case "Add stop":case "Add outing":return <form className="form" onSubmit={ev=>save({action:"group",name:fields(ev).name,parent:d.group??""})}>
       <label>{d.group?"Outing":"Stop"} name<input name="name" maxLength={60} required placeholder={d.group?"e.g. Museum day":"e.g. Barcelona"}/></label>
       <small>Everyone on the trip can see this name.</small>
@@ -111,6 +115,7 @@ export function DialogBody({dialog:d}:{dialog:Dialog}){
       return <form className="form" onSubmit={ev=>save({action:record?"payment":"request",...fields(ev)})}>
         <label>{record?"I paid":"Request from"}<select required name="to" defaultValue={id}>{s.members.filter(x=>x.id!==s.me.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
         <label>Amount in SGD<input name="amount" inputMode="decimal" required placeholder="0.00" defaultValue={d.transfer?(d.transfer.total/100).toFixed(2):""}/></label>
+        {!record&&<label>PayPal.Me username (optional)<input name="paypal" placeholder="Username only" maxLength={20} pattern="[a-zA-Z0-9]+"/><small>Share your payment link only with the person receiving this request.</small></label>}
         <p>{record?"Only record money you’ve already sent. The recipient must confirm it.":"Send a private request in the app. It will appear in the other traveller’s Activity and Settle up tabs."} No money moves through Budget Bento.</p>
         <button className="primary" disabled={busy}>{record?"I’ve sent the money":"Request payment"}</button></form>
     }

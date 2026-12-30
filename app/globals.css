@@ -345,3 +345,7 @@ th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere}
 }
 .scan{padding:12px;border:1px solid var(--line);border-radius:12px}
 .scan small{display:block;margin:7px 0}
+
+.import{margin:0 0 16px}
+.import .form{margin-top:8px}
+.transactions{max-height:280px;overflow:auto}

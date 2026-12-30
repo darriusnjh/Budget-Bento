@@ -3,11 +3,12 @@ import {createContext,useContext,useEffect,useRef,type ReactNode} from "react"
 import {BedDouble,BusFront,Camera,Ellipsis,Plane,ShoppingBag,Utensils,X} from "lucide-react"
 import {type State,type Category,type Person} from "@/lib/model"
 import type {Transfer} from "@/lib/ledger"
+import type {Transaction} from "@/lib/report"
 import {currencies} from "@/lib/rates"
 
 export type Tab="Overview"|"Expenses"|"Itinerary"|"Settle up"|"Reports"|"Activity"
 export type ModalName="Add expense"|"Edit expense"|"Expense details"|"My budget"|"New trip"|"Join trip"|"Travellers"|"Trip settings"|"Switch trip"|"Menu"|"Add stop"|"Add outing"|"Payment"|"Record payment"|"Request payment"|"Sign in"|"Delete expense"|"Duplicate expense"
-export type Dialog={title:ModalName,id?:string,group?:string,transfer?:Transfer,code?:string}
+export type Dialog={title:ModalName,id?:string,group?:string,transfer?:Transfer,code?:string,transaction?:Transaction}
 export type Command={action:string,[key:string]:unknown}
 export type Context={
   s:State,guest:boolean,busy:boolean,display:string,accountLink:string,

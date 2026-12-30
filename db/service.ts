@@ -216,7 +216,8 @@ export async function mutate(db:D1Database,account:string,input:unknown):Promise
     const total=budget(data.amount)
     check(total>0 && total<=9999999999 && by!==other && (await people()).includes(other),"Check the traveller and amount.")
     const sent=action==="payment"
-    await insert(db,trip,{id,version:1,kind:"payment",author:by,date:today(),total,
+    const paypal=!sent&&data.paypal?z.string().trim().regex(/^[A-Za-z0-9]{1,20}$/,"Enter the PayPal.Me username only.").parse(data.paypal):undefined
+    await insert(db,trip,{id,version:1,kind:"payment",author:by,date:today(),total,paypal,
       from:sent?by:other,to:sent?other:by,status:sent?"pending":"requested",
       history:[{time,by,action:sent?"Reported payment":"Requested payment"}]})
     return {trip,id}

@@ -2,7 +2,7 @@
 import {useState} from "react"
 import {ArrowLeftRight,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Download,Landmark,MapPin,Pencil,Plus,ReceiptText,Search,Ticket,Wallet,WalletCards} from "lucide-react"
 import {categories,type Expense,type Payment,type Entry,type Category} from "@/lib/model"
-import {csv,byCategory} from "@/lib/report"
+import {csv,byCategory,transactions,type Transaction} from "@/lib/report"
 import {Avatar,CategoryIcon,Empty,colors,groupName,money,person,shortDate,useApp} from "./ui"
 
 export const active=(rows:Entry[])=>rows.filter((e):e is Expense=>!e.deleted&&e.kind==="expense")
@@ -85,8 +85,32 @@ function Recent(){
 export function Overview(){
   return <><Budget/><div className="overviewGrid"><Recent/><div className="stack"><BalanceCard/><Spending/></div></div></>
 }
+function Import(){
+  const {s,open}=useApp()
+  const [rows,set]=useState<Transaction[]>([]),[error,fail]=useState("")
+  async function select(file?:File){
+    set([]);fail("")
+    if(!file)return
+    try{
+      if(file.size>1_000_000)throw Error("Use a CSV file up to 1 MB.")
+      set(transactions(await file.text()))
+    }catch(e){fail((e as Error).message)}
+  }
+  return <details className="import"><summary>Import transactions from CSV</summary>
+    <div className="form"><p>Use Date (YYYY-MM-DD), Description, Amount and optional Currency columns. The file stays here. Choose a transaction to review before saving.</p>
+    <input type="file" accept=".csv,text/csv" aria-label="Transaction file" onChange={e=>select(e.target.files?.[0])}/>
+    {error&&<p role="alert" className="red">{error}</p>}
+    {!!rows.length&&<div className="transactions">{rows.map((r,i)=>{
+      const currency=r.currency||s.trip.currency
+      const exists=s.entries.some(e=>e.kind==="expense"&&!e.deleted&&e.date===r.date&&e.draft.title===r.title&&e.draft.currency===currency&&Number(e.draft.amount)===Number(r.amount))
+      return <button key={i} className="personRow" onClick={()=>open("Add expense",{transaction:r})}>
+        <span>{r.title}<small>{r.date}{exists?" · Possible duplicate":""}</small></span>
+        <b>{r.negative?"−":""}{r.amount} {currency}</b><ChevronRight size={16}/></button>
+    })}</div>}
+    </div></details>
+}
 export function Expenses(){
-  const {s}=useApp()
+  const {s,guest}=useApp()
   const [q,set]=useState(""),[cat,category]=useState(""),[group,choose]=useState(""),[who,member]=useState(""),[since,start]=useState(""),[until,end]=useState("")
   const rows=active(s.entries).filter(e=>{
     const d=e.draft
@@ -102,6 +126,7 @@ export function Expenses(){
       <label>From<input type="date" value={since} onChange={e=>start(e.target.value)}/></label>
       <label>To<input type="date" value={until} onChange={e=>end(e.target.value)}/></label>
     </div>
+    {!guest&&<Import/>}
     <div className="between subhead"><span>{rows.length} expenses</span><span>My share · {money(rows.reduce((n,e)=>n+(e.shares[s.me.id]||0),0))}</span></div>
     {rows.map(e=><ExpenseRow key={e.id} e={e}/>)}
     {!rows.length&&<Empty>No matching expenses.</Empty>}

@@ -30,3 +30,40 @@ export function csv(s:State){
   }
   return rows.map(row=>row.map(cell).join(",")).join("\r\n")
 }
+
+export type Transaction={date:string,title:string,amount:string,currency:string,negative:boolean}
+
+// Bank exports are parsed on the device. Only a reviewed expense goes to the server.
+export function transactions(input:string):Transaction[]{
+  const rows:string[][]=[]
+  let row:string[]=[],cell="",quoted=false
+  const text=input.trim()+"\n"
+  for(let i=0;i<text.length;i++){
+    const c=text[i]
+    if(c==='"'){
+      if(quoted&&text[i+1]==='"'){cell+='"';i++}
+      else quoted=!quoted
+    }else if(!quoted&&(c===","||c==="\n")){
+      row.push(cell.trim())
+      cell=""
+      if(c==="\n"){
+        if(row.some(Boolean))rows.push(row)
+        row=[]
+      }
+    }else cell+=c
+  }
+  if(quoted||rows.length<2)throw Error("Check the CSV and its column headings.")
+  const header=rows.shift()!.map(x=>x.toLowerCase())
+  const date=header.findIndex(x=>["date","transaction date"].includes(x))
+  const title=header.findIndex(x=>["description","merchant","payee"].includes(x))
+  const amount=header.indexOf("amount"),currency=header.indexOf("currency")
+  if(Math.min(date,title,amount)<0)throw Error("Include Date, Description and Amount columns.")
+  return rows.map((r,i)=>{
+    const when=r[date], price=r[amount], code=r[currency]?.toUpperCase()??""
+    if(r.length!==header.length||!r[title]||!/^\d{4}-\d\d-\d\d$/.test(when)||
+       !Number.isFinite(Date.parse(when))||new Date(when).toISOString().slice(0,10)!==when||
+       !/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?$/.test(price)||
+       (code&&!Intl.supportedValuesOf("currency").includes(code)))throw Error("Check transaction "+(i+1)+" in your CSV.")
+    return {date:when,title:r[title].slice(0,90),amount:price.replace(/^[+-]/,"").replaceAll(",",""),currency:code,negative:price.startsWith("-")}
+  })
+}

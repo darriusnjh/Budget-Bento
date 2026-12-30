@@ -196,3 +196,11 @@ test("optional PayPal.Me requests are restricted to the two parties and validate
   assert.equal((await view("second")).entries[0].paypal,"Travels123")
   assert.deepEqual((await view("other")).entries,[])
 })
+
+test("an expense queued offline cannot be synced into another traveller's session",async()=>{
+  const {send,draft,a}=await setup()
+  const data={draft,requestId:crypto.randomUUID(),expectedMember:a}
+  await assert.rejects(send("second","expense",data))
+  const {id}=await send("owner","expense",data)
+  assert.equal(id,data.requestId)
+})

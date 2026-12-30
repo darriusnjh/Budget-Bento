@@ -14,7 +14,7 @@ type Base={id:string,version:number,author:string,date:string,deleted?:boolean,h
 export type Expense=Base & {
   kind:"expense", draft:Draft, total:number, shares:Amounts, payers:Amounts, receipt?:string
 }
-export type Payment=Base & Transfer & {kind:"payment",status:"pending"|"confirmed"|"cancelled"|"requested"}
+export type Payment=Base & Transfer & {kind:"payment",paypal?:string,status:"pending"|"confirmed"|"cancelled"|"requested"}
 export type Entry=Expense|Payment
 export type Preferences={people?:string[], split?:"Equal"|"Shares"|"Percent",weights?:Record<string,string>}
 export type TripSummary=Trip & {spent:number,budget:number}

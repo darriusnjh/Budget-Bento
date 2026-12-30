@@ -3,6 +3,7 @@ import {useEffect,useState,type FormEvent} from "react"
 import {Check,ImagePlus,Plus,RefreshCw,Trash2} from "lucide-react"
 import {calculate,convert,splits,repeats,type Inputs,type Split} from "@/lib/ledger"
 import {categories,today,type Draft,type Expense,type Category} from "@/lib/model"
+import type {Transaction} from "@/lib/report"
 import {readTotals} from "@/lib/receipt"
 import {quote} from "@/lib/rates"
 import {Currency,api,groupName,money,person,useApp} from "./ui"
@@ -10,20 +11,20 @@ import {Currency,api,groupName,money,person,useApp} from "./ui"
 const toggle=(ids:string[],id:string)=>ids.includes(id)?ids.filter(v=>v!==id):[...ids,id]
 const units={Equal:"",Exact:"Amount",Percent:"%",Shares:"Shares",Adjust:"Extra",Items:""}
 
-export default function ExpenseForm({old,group="",duplicate=false}:{old?:Expense,group?:string,duplicate?:boolean}){
+export default function ExpenseForm({old,group="",duplicate=false,transaction}:{old?:Expense,group?:string,duplicate?:boolean,transaction?:Transaction}){
   const {s,save,busy,guest}=useApp()
   const me=s.me.id, prefs=s.me.preferences, prev=old?.draft, editing=old&&!duplicate
-  const [title,setTitle]=useState(prev?.title??""),[category,setCategory]=useState<Category>(prev?.category??"Food")
-  const [currency,setCurrency]=useState(prev?.currency??s.trip.currency),[amount,setAmount]=useState(prev?.amount??"")
+  const [title,setTitle]=useState(prev?.title??transaction?.title??""),[category,setCategory]=useState<Category>(prev?.category??"Food")
+  const [currency,setCurrency]=useState(prev?.currency??(transaction?.currency||s.trip.currency)),[amount,setAmount]=useState(prev?.amount??transaction?.amount??"")
   const [manual,setManual]=useState(prev?.source==="Manual"&&prev.currency!=="SGD")
   const [custom,setCustom]=useState(manual?prev?.rate??"":"")
   const [fx,setFx]=useState<{rate:string,date:string,currency:string}|null>(null),[retry,refresh]=useState(0)
   const [failure,setFailure]=useState("")
-  const [people,setPeople]=useState(prev?.people??prefs.people??s.members.map(m=>m.id))
+  const [people,setPeople]=useState(transaction?[me]:prev?.people??prefs.people??s.members.map(m=>m.id))
   const [paid,setPaid]=useState<Inputs>(prev?.paid??{})
   const payers=Object.keys(prev?.paid??{})
   const [payer,setPayer]=useState(payers.length>1?"multi":payers[0]??me)
-  const [split,setSplit]=useState<Split["split"]>(prev?.split??prefs.split??"Equal")
+  const [split,setSplit]=useState<Split["split"]>(transaction?"Equal":prev?.split??prefs.split??"Equal")
   const [weights,setWeights]=useState<Inputs>(prev?.weights??prefs.weights??{})
   const [items,setItems]=useState<Split["items"]>(prev?.items.length?prev.items:[{name:"",people,amount:""}])
   const [refund,setRefund]=useState(prev?.refund??false)
@@ -90,6 +91,7 @@ export default function ExpenseForm({old,group="",duplicate=false}:{old?:Expense
       onClick={()=>change(toggle(ids,m.id))}>{ids.includes(m.id)&&<Check size={14}/>}{person(s,m.id)}</button>)}</div>
   }
   return <form onSubmit={submit} className="form expenseForm">
+    {transaction&&<small>Imported as a personal purchase. Check the sign, select refund if needed and choose who should share the bill.</small>}
     <label>Description<input autoFocus required maxLength={90} placeholder="e.g. Dinner in Kyoto" value={title} onChange={e=>setTitle(e.target.value)}/></label>
     <div className="pair">
       <label>Amount<input inputMode="decimal" placeholder="0.00" required value={amount} onChange={e=>setAmount(e.target.value.trim())}/></label>
@@ -105,7 +107,7 @@ export default function ExpenseForm({old,group="",duplicate=false}:{old?:Expense
     </div>}
     <div className="pair">
       <label>Category<select value={category} onChange={e=>setCategory(e.target.value as Category)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
-      <label>Date<input name="date" required type="date" readOnly={!!editing&&old.draft.repeat!=="Never"} defaultValue={editing?prev!.date:guest?s.trip.end:today()}/></label>
+      <label>Date<input name="date" required type="date" readOnly={!!editing&&old.draft.repeat!=="Never"} defaultValue={editing?prev!.date:transaction?.date??(guest?s.trip.end:today())}/></label>
     </div>
     <div className="pair">
       <label>{refund?"Received by":"Paid by"}<select value={payer} onChange={e=>setPayer(e.target.value)}>
