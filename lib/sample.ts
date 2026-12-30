@@ -21,7 +21,7 @@ export function sample(): State {
     { id: "park", name: "Ueno Park", parent: "tokyo" },
     { id: "gion", name: "Gion evening", parent: "kyoto" },
     { id: "day", name: "Arashiyama day trip", parent: "kyoto" },
-  ]
+  ].map((g) => ({ ...g, creator: trip.owner, audience: null, version: 1 }))
   const bills: [string, Category, number, string, string, string, number][] = [
     ["Ichiran Ramen", "Food", 5600, "b", "abcd", "gion", 10],
     ["Shinkansen to Kyoto", "Transport", 56000, "a", "abcd", "kyoto", 10],

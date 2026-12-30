@@ -442,6 +442,11 @@ export default function ExpenseForm({
             </option>
           ))}
         </select>
+        {s.groups.some((g) => g.audience) && (
+          <small>
+            Participants who can’t see the stop or outing will see this bill under Trip essentials.
+          </small>
+        )}
       </label>
       <details className="more" open={!!prev?.note || refund || repeat !== "Never"}>
         <summary>Notes, receipts, refunds & repeats</summary>

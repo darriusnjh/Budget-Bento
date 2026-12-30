@@ -12,6 +12,9 @@ import {
   LogIn,
   LogOut,
   Map as MapIcon,
+  Moon,
+  Sun,
+  Camera,
   Plus,
   ReceiptText,
   Settings2,
@@ -19,7 +22,7 @@ import {
   UsersRound,
 } from "lucide-react"
 import { sample } from "@/lib/sample"
-import { type State, type Draft } from "@/lib/model"
+import { tripBanner, type State, type Draft } from "@/lib/model"
 import {
   App,
   Avatar,
@@ -45,12 +48,35 @@ const sections = {
   Reports: [ChartPie, Reports],
   Activity: [History, Activity],
 } as const
+function ThemeSwitch() {
+  function toggle() {
+    const html = document.documentElement
+    const theme = html.dataset.theme === "dark" ? "light" : "dark"
+    html.dataset.theme = theme
+    try {
+      localStorage.setItem("bento-theme", theme)
+    } catch {
+      /* Private browsing may block local storage. */
+    }
+  }
+  return (
+    <button
+      className="icon theme"
+      onClick={toggle}
+      title="Toggle light and dark mode"
+      aria-label="Toggle light and dark mode"
+    >
+      <Sun className="sun" />
+      <Moon className="moon" />
+    </button>
+  )
+}
 function Nav() {
   const { tab, s, go, guest, accountLink, open } = useApp()
   return (
     <>
       <button className="switch" onClick={() => open("Switch trip")} aria-label="Switch trip">
-        <span className={"thumb " + (s.trip.currency === "JPY" ? "japan" : "coast")} />
+        <span className={"thumb " + tripBanner(s.trip)} />
         <span>
           <b>{s.trip.name}</b>
           <small>{guest ? "Sample trip" : "Switch trip"}</small>
@@ -98,8 +124,16 @@ function Nav() {
           </a>
         ) : (
           <div className="account">
-            <Avatar member={s.me} />
-            <b>{s.me.name}</b>
+            <button
+              className="inline profileLink"
+              onClick={() => open("My profile")}
+              aria-label="My profile"
+              title="My profile"
+            >
+              <Avatar member={s.me} />
+              <b>{s.me.name}</b>
+              <Camera size={16} />
+            </button>
             <a aria-label="Sign out" title="Sign out" className="icon" href={accountLink} target="_top">
               <LogOut size={18} />
             </a>
@@ -126,6 +160,7 @@ function Workspace() {
       <main>
         <div className="mobileTop">
           <Logo />
+          <ThemeSwitch />
           {guest ? (
             <a href={accountLink} target="_top" className="text">
               Sign in
@@ -160,6 +195,7 @@ function Workspace() {
             </div>
           </div>
           <div className="topRight">
+            <ThemeSwitch />
             <button className="faces" onClick={() => open("Travellers")} aria-label="Travellers and invites">
               {s.members.slice(0, 4).map((m) => (
                 <Avatar key={m.id} member={m} />
@@ -205,12 +241,16 @@ function Workspace() {
 }
 
 function Welcome() {
-  const { accountLink } = useApp()
+  const { accountLink, open, profile } = useApp()
   const [join, set] = useState(false)
   return (
     <div className="welcome">
       <div className="between">
         <Logo />
+        <ThemeSwitch />
+        <button onClick={() => open("My profile")} aria-label="My profile" title="My profile">
+          <Avatar member={profile} />
+        </button>
         <a href={accountLink} className="text" target="_top">
           Sign out
         </a>
@@ -237,6 +277,7 @@ function Welcome() {
 type Props = { signed: boolean; display: string; accountLink: string }
 export default function Dashboard({ signed, display, accountLink }: Props) {
   const guest = !signed
+  const [avatar, setAvatar] = useState<number>()
   const [s, setState] = useState<State | null>(() => (guest ? sample() : null))
   const [tab, setTab] = useState<Tab>("Overview")
   const [loading, setLoading] = useState(signed),
@@ -267,18 +308,16 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     setInvite("")
     setError("")
     requestId.current = crypto.randomUUID()
-    if (
-      guest &&
-      ["New trip", "Join trip", "Trip settings", "Record payment", "Request payment"].includes(title)
-    )
+    if (guest && ["New trip", "Join trip", "My profile", "Record payment", "Request payment"].includes(title))
       title = "Sign in"
     setDialog({ title, ...params })
   }
   async function load(id = "", quiet = false) {
     const n = ++seq.current
-    const data = await api<State>(id ? "?trip=" + encodeURIComponent(id) : "")
+    const data = await api<State & { avatar?: number }>(id ? "?trip=" + encodeURIComponent(id) : "")
     if (n !== seq.current) return
     setState(data.trip ? data : null)
+    setAvatar(data.avatar)
     if (!quiet) setLoading(false)
   }
   function selectTrip(id: string) {
@@ -396,6 +435,18 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
         close()
         return
       }
+      if (cmd.action === "profile") {
+        await api("?avatar=self" + (file ? "" : "&remove=1"), {
+          method: "POST",
+          headers: { "X-Bento": "1" },
+          body: file,
+        })
+        written = true
+        await load(s?.trip.id)
+        close()
+        setToast(file ? "Picture updated" : "Picture removed")
+        return
+      }
       if (file && file.size > 5242880) throw Error("Receipts must be 5 MB or less.")
       const post = (body: Command) =>
         api<{ trip: string; id?: string; code?: string }>("", {
@@ -466,6 +517,7 @@ export default function Dashboard({ signed, display, accountLink }: Props) {
     <App.Provider
       value={{
         s: s!,
+        profile: s?.me ?? { id: "self", name: display || "Me", avatar },
         tab,
         guest,
         offline,

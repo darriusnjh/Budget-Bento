@@ -20,6 +20,9 @@ export type ModalName =
   | "Menu"
   | "Add stop"
   | "Add outing"
+  | "Edit stop"
+  | "Edit outing"
+  | "My profile"
   | "Payment"
   | "Record payment"
   | "Request payment"
@@ -37,6 +40,7 @@ export type Dialog = {
 export type Command = { action: string; [key: string]: unknown }
 export type Context = {
   s: State
+  profile: Person
   guest: boolean
   busy: boolean
   offline: boolean
@@ -76,8 +80,9 @@ export function Avatar({ member }: { member: Person }) {
   const { s } = useApp()
   return (
     <span
+      aria-hidden="true"
       title={member.name}
-      className={"avatar tint" + (s.members.findIndex((m) => m.id === member.id) % 5)}
+      className={"avatar tint" + ((s?.members.findIndex((m) => m.id === member.id) ?? 0) % 5)}
     >
       {member.name
         .split(/\s+/)
@@ -85,6 +90,20 @@ export function Avatar({ member }: { member: Person }) {
         .map((n) => n[0])
         .join("")
         .toUpperCase()}
+      {member.avatar && (
+        <img
+          key={member.avatar}
+          alt=""
+          src={
+            s
+              ? "/api?trip=" + s.trip.id + "&avatar=" + member.id + "&v=" + member.avatar
+              : "/api?avatar=self&v=" + member.avatar
+          }
+          onError={(e) => {
+            e.currentTarget.hidden = true
+          }}
+        />
+      )}
     </span>
   )
 }

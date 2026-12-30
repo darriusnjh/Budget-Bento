@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { calculate, check, limit, minor, nextDate, repeats, splits } from "../lib/ledger.ts"
 import {
+  banners,
   categories,
   parties,
   personalLedger,
@@ -26,7 +27,13 @@ const date = z.string().date()
 const members = z.array(uuid).min(1).max(limit)
 const map = z.record(uuid, z.string().max(26))
 const settings = z
-  .object({ name, start: date.or(z.literal("")), end: date.or(z.literal("")), currency })
+  .object({
+    name,
+    start: date.or(z.literal("")),
+    end: date.or(z.literal("")),
+    currency,
+    banner: z.enum(banners).nullable().optional(),
+  })
   .refine((d) => !d.end || !d.start || d.start <= d.end, "Check your trip dates.")
 const draftSchema = z.object({
   title: required.max(90),
@@ -164,6 +171,22 @@ async function ledger(db: D1Database, trip: string): Promise<Entry[]> {
   return (await query.all<Row>()).results.map(decode)
 }
 
+async function visibleGroups(db: D1Database, trip: string, viewer: string): Promise<Group[]> {
+  const { results } = await db
+    .prepare(
+      `
+    SELECT g.id,g.name,g.parent,g.audience,g.version,COALESCE(g.creator,t.owner) AS creator
+    FROM groups g JOIN trips t ON t.id=g.trip WHERE g.trip=? ORDER BY g.rowid`,
+    )
+    .bind(trip)
+    .all<Omit<Group, "audience"> & { audience: string | null }>()
+  const allowed = results
+    .map((g) => ({ ...g, audience: g.audience === null ? null : (JSON.parse(g.audience) as string[]) }))
+    .filter((g) => !g.audience || g.audience.includes(viewer))
+  const stops = new Set(allowed.filter((g) => !g.parent).map((g) => g.id))
+  return allowed.filter((g) => !g.parent || stops.has(g.parent))
+}
+
 export async function snapshot(db: D1Database, account: string, selected?: string) {
   const trips = (
     await db
@@ -180,16 +203,23 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
   const trip = selected ? trips.find((t) => t.id === selected) : trips[0]
   if (!trip) {
     check(!selected, denied)
-    return { trips }
+    const profile = await db
+      .prepare("SELECT version FROM profiles WHERE account=?")
+      .bind(account)
+      .first<{ version: number }>()
+    return { trips, avatar: profile?.version }
   }
   const id = trip.id
   const me = await membership(db, account, id)
   const members = (
     await db
-      .prepare("SELECT id,name FROM members WHERE trip=? AND account IS NOT NULL ORDER BY rowid")
+      .prepare(
+        `SELECT m.id,m.name,p.version AS avatar FROM members m LEFT JOIN profiles p ON p.account=m.account
+        WHERE m.trip=? AND m.account IS NOT NULL ORDER BY m.rowid`,
+      )
       .bind(id)
       .all<Person>()
-  ).results
+  ).results.map((m) => (m.avatar ? m : ({ id: m.id, name: m.name } as Person)))
   const invites =
     me.id === trip.owner
       ? (
@@ -199,15 +229,20 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
             .all<{ id: string; expires: number }>()
         ).results
       : []
-  const groups = (
-    await db.prepare("SELECT id,name,parent FROM groups WHERE trip=? ORDER BY rowid").bind(id).all<Group>()
-  ).results
+  const groups = await visibleGroups(db, id, me.id)
+  const visible = new Set(groups.map((g) => g.id))
   const mine = personalLedger(await ledger(db, id), me.id)
+  // A shared bill can outlive access to the itinerary it was filed under.
+  for (const e of mine.entries) if (e.kind === "expense" && !visible.has(e.draft.group)) e.draft.group = ""
   trip.spent = mine.spent
   return {
     trips,
     trip,
-    me: { ...me, preferences: JSON.parse(me.preferences) },
+    me: {
+      ...me,
+      avatar: members.find((m) => m.id === me.id)?.avatar,
+      preferences: JSON.parse(me.preferences),
+    },
     members,
     invites,
     groups,
@@ -230,12 +265,12 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
       ? uuid.parse(data.requestId)
       : crypto.randomUUID()
   if (action === "create") {
-    const { name, start, end, currency } = settings.parse(data)
+    const { name, start, end, currency, banner } = settings.parse(data)
     const owner = crypto.randomUUID()
     await db.batch([
       db
-        .prepare("INSERT INTO trips(id,owner,name,start,end,currency) VALUES (?,?,?,?,?,?)")
-        .bind(id, owner, name, start, end, currency),
+        .prepare("INSERT INTO trips(id,owner,name,start,end,currency,banner) VALUES (?,?,?,?,?,?,?)")
+        .bind(id, owner, name, start, end, currency, banner ?? null),
       db
         .prepare("INSERT INTO members(id,account,trip,name,budget) VALUES (?,?,?,?,?)")
         .bind(owner, account, id, display.parse(data.display), budget(data.budget)),
@@ -300,10 +335,12 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
   }
   if (action === "settings") {
     await isOwner()
-    const { name, start, end, currency } = settings.parse(data)
+    const { name, start, end, currency, banner } = settings.parse(data)
     await db
-      .prepare("UPDATE trips SET name=?,start=?,end=?,currency=? WHERE id=?")
-      .bind(name, start, end, currency, trip)
+      .prepare(
+        "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=CASE WHEN ? THEN ? ELSE banner END WHERE id=?",
+      )
+      .bind(name, start, end, currency, Number(banner !== undefined), banner ?? null, trip)
       .run()
     return { trip }
   }
@@ -325,17 +362,35 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
   }
   if (action === "group") {
     const parent = uuid.or(z.literal("")).parse(data.parent)
-    if (parent)
+    const groups = await visibleGroups(db, trip, by)
+    const stop = groups.find((g) => g.id === parent && !g.parent)
+    check(!parent || stop, "Select a stop you can see.")
+    const audience = members.nullable().parse(data.audience ?? null)
+    if (audience) {
+      const allowed = stop?.audience ?? (await people())
       check(
-        await db
-          .prepare("SELECT id FROM groups WHERE id=? AND trip=? AND parent=''")
-          .bind(parent, trip)
-          .first(),
-        "Select a stop.",
+        audience.includes(by) &&
+          new Set(audience).size === audience.length &&
+          audience.every((p) => allowed.includes(p)),
+        "Choose yourself and travellers who can see this stop.",
       )
+    }
+    const label = name.parse(data.name)
+    const access = audience && JSON.stringify(audience)
+    if (data.id !== undefined) {
+      const group = groups.find((g) => g.id === data.id)
+      check(group && group.creator === by && group.parent === parent, denied)
+      check(group.version === data.version && data.audience !== undefined, stale)
+      const { meta } = await db
+        .prepare("UPDATE groups SET name=?,audience=?,version=version+1 WHERE id=? AND trip=? AND version=?")
+        .bind(label, access, group.id, trip, group.version)
+        .run()
+      check(meta.changes, stale)
+      return { trip, id: group.id }
+    }
     await db
-      .prepare("INSERT INTO groups(id,trip,parent,name) VALUES(?,?,?,?)")
-      .bind(id, trip, parent, name.parse(data.name))
+      .prepare("INSERT INTO groups(id,trip,parent,name,creator,audience) VALUES(?,?,?,?,?,?)")
+      .bind(id, trip, parent, label, by, access)
       .run()
     return { trip, id }
   }
@@ -345,11 +400,15 @@ export async function mutate(db: D1Database, account: string, input: unknown): P
   if (action === "expense") {
     if (old) check(old.kind === "expense" && old.author === by && !old.deleted, denied)
     const d = draftSchema.parse(data.draft)
-    if (d.group)
-      check(
-        await db.prepare("SELECT id FROM groups WHERE id=? AND trip=?").bind(d.group, trip).first(),
-        "Select a valid stop or outing.",
-      )
+    if (d.group || old?.draft.group) {
+      const groups = await visibleGroups(db, trip, by)
+      if (d.group)
+        check(
+          groups.some((g) => g.id === d.group),
+          "Select a stop or outing you can see.",
+        )
+      else if (old && !groups.some((g) => g.id === old.draft.group)) d.group = old.draft.group
+    }
     if (d.repeat !== "Never") {
       check(
         d.until && d.until >= d.date && d.until < nextDate(d.date, d.repeat, 367),
@@ -498,4 +557,57 @@ export async function attachReceipt(
     await bucket.delete(key)
     throw error
   }
+}
+
+export async function avatarKey(db: D1Database, account: string, trip: string, member: string) {
+  const query =
+    member === "self"
+      ? db.prepare("SELECT photo FROM profiles WHERE account=?").bind(account)
+      : db
+          .prepare(
+            `SELECT p.photo FROM members me
+      JOIN members other ON other.trip=me.trip JOIN profiles p ON p.account=other.account
+      WHERE me.account=? AND me.trip=? AND other.id=?`,
+          )
+          .bind(account, trip, member)
+  const row = await query.first<{ photo: string }>()
+  check(row, "Picture unavailable.")
+  return row.photo
+}
+
+export async function saveAvatar(
+  db: D1Database,
+  bucket: R2Bucket,
+  account: string,
+  bytes: ArrayBuffer | null,
+) {
+  const key = "avatars/" + crypto.randomUUID()
+  if (bytes) {
+    const img = new Uint8Array(bytes)
+    check(
+      img[0] === 255 && img[1] === 216 && img[2] === 255 && img.at(-2) === 255 && img.at(-1) === 217,
+      "Choose a valid photo.",
+    )
+    await bucket.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" } })
+  }
+  // Read and replace together so simultaneous uploads clean up only the previous object.
+  let previous
+  try {
+    const [before] = await db.batch<{ photo: string }>([
+      db.prepare("SELECT photo FROM profiles WHERE account=?").bind(account),
+      bytes
+        ? db
+            .prepare(
+              `INSERT INTO profiles(account,photo,version) VALUES(?,?,1)
+        ON CONFLICT(account) DO UPDATE SET photo=excluded.photo,version=version+1`,
+            )
+            .bind(account, key)
+        : db.prepare("DELETE FROM profiles WHERE account=?").bind(account),
+    ])
+    previous = before.results[0]?.photo
+  } catch (error) {
+    if (bytes) await bucket.delete(key)
+    throw error
+  }
+  if (previous) await bucket.delete(previous)
 }

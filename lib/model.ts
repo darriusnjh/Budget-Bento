@@ -10,9 +10,33 @@ export const categories = [
   "Other",
 ] as const
 export type Category = (typeof categories)[number]
-export type Person = { id: string; name: string }
-export type Trip = Person & { owner: string; start: string; end: string; currency: string }
-export type Group = Person & { parent: string }
+export const banners = [
+  "japan",
+  "coast",
+  "alpine",
+  "islands",
+  "nordic",
+  "singapore",
+  "paris",
+  "dunes",
+] as const
+export type Banner = (typeof banners)[number]
+type Named = { id: string; name: string }
+export type Person = Named & { avatar?: number }
+export type Trip = Named & {
+  owner: string
+  start: string
+  end: string
+  currency: string
+  banner?: Banner | null
+}
+export type Group = Named & { parent: string; creator: string; audience: string[] | null; version: number }
+
+export function tripBanner(trip: Pick<Trip, "banner" | "name" | "currency">): Banner {
+  return (
+    trip.banner ?? (trip.currency === "JPY" || /japan|tokyo|kyoto|osaka/i.test(trip.name) ? "japan" : "coast")
+  )
+}
 export type Draft = Split & {
   title: string
   note: string

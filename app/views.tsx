@@ -8,6 +8,9 @@ import {
   CircleDollarSign,
   Download,
   Landmark,
+  ImageIcon,
+  LockKeyhole,
+  UsersRound,
   MapPin,
   Pencil,
   Plus,
@@ -17,7 +20,15 @@ import {
   Wallet,
   WalletCards,
 } from "lucide-react"
-import { categories, type Expense, type Payment, type Entry, type Category } from "@/lib/model"
+import {
+  categories,
+  tripBanner,
+  type Group,
+  type Expense,
+  type Payment,
+  type Entry,
+  type Category,
+} from "@/lib/model"
 import { csv, byCategory, transactions, type Transaction } from "@/lib/report"
 import { Avatar, CategoryIcon, Empty, colors, groupName, money, person, shortDate, useApp } from "./ui"
 
@@ -28,9 +39,19 @@ function Budget() {
   const limit = s.me.budget,
     remaining = limit - s.spent
   const used = limit ? Math.max(0, Math.min(100, (s.spent / limit) * 100)) : 0
-  const japan = s.trip.currency === "JPY" || /japan|tokyo|kyoto|osaka/i.test(s.trip.name)
   return (
-    <section className={"budget " + (japan ? "japan" : "coast")}>
+    <section className={"budget " + tripBanner(s.trip)}>
+      {s.trip.owner === s.me.id && (
+        <button
+          type="button"
+          className="icon changeBanner"
+          aria-label="Change trip banner"
+          title="Change trip banner"
+          onClick={() => open("Trip settings")}
+        >
+          <ImageIcon size={17} />
+        </button>
+      )}
       <div className="budgetText">
         <button className="inline edit" onClick={() => open("My budget")}>
           <Wallet size={18} /> My trip budget <Pencil size={15} />
@@ -183,7 +204,9 @@ function Spending({ full = false }: { full?: boolean }) {
           <div
             className="ring"
             aria-hidden
-            style={{ background: slices.length ? "conic-gradient(" + slices.join(",") + ")" : "#eee" }}
+            style={{
+              background: slices.length ? "conic-gradient(" + slices.join(",") + ")" : "var(--subtle)",
+            }}
           >
             <div>
               <WalletCards size={26} />
@@ -403,7 +426,12 @@ export function Itinerary() {
   const { s, open } = useApp()
   const rows = active(s.entries)
   const stops = s.groups.filter((x) => !x.parent)
-  function section(id: string, name: string, nested = false) {
+  function section(group?: Group, stop?: Group) {
+    const id = group?.id ?? "",
+      name = group?.name ?? "Trip essentials",
+      nested = !!stop
+    const audience = group?.audience ?? stop?.audience
+    const visible = audience?.filter((p) => !stop?.audience || stop.audience.includes(p))
     const children = s.groups.filter((x) => id && x.parent === id)
     const items = rows.filter((e) => e.draft.group === id)
     const sum = rows
@@ -414,13 +442,36 @@ export function Itinerary() {
         <summary>
           {nested ? <Ticket size={17} /> : <MapPin size={19} />}
           <b>{name}</b>
+          {visible && <LockKeyhole size={15} aria-label="Limited visibility" />}
           <strong>{money(sum)}</strong>
           <ChevronRight size={18} />
         </summary>
+        {group && (
+          <div className="visibility">
+            <small>
+              <UsersRound size={15} />
+              {visible
+                ? visible.length === 1 && visible[0] === s.me.id
+                  ? "Only you"
+                  : "Visible to " + visible.map((p) => person(s, p, false)).join(", ")
+                : "Everyone on the trip"}
+            </small>
+            {group.creator === s.me.id && (
+              <button
+                className="text"
+                aria-label={"Edit " + name}
+                onClick={() => open(nested ? "Edit outing" : "Edit stop", { id })}
+              >
+                <Pencil size={14} />
+                Edit
+              </button>
+            )}
+          </div>
+        )}
         {items.map((e) => (
           <ExpenseRow key={e.id} e={e} />
         ))}
-        {children.map((g) => section(g.id, g.name, true))}
+        {children.map((g) => section(g, group))}
         <div className="actions">
           {id && !nested && (
             <button className="text" onClick={() => open("Add outing", { group: id })}>
@@ -439,14 +490,14 @@ export function Itinerary() {
   return (
     <div className="stack">
       <div className="between">
-        <p>Stops and outings are shared. Totals show your share only.</p>
+        <p>Choose who can see each stop and outing. Totals show your share.</p>
         <button className="outline" onClick={() => open("Add stop")}>
           <Plus size={17} />
           Add stop
         </button>
       </div>
-      {stops.map((g) => section(g.id, g.name))}
-      {(!stops.length || rows.some((e) => !e.draft.group)) && section("", "Trip essentials")}
+      {stops.map((g) => section(g))}
+      {(!stops.length || rows.some((e) => !e.draft.group)) && section()}
     </div>
   )
 }

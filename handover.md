@@ -2,27 +2,28 @@
 
 ## Current Goal
 
-The requested responsive travel budget and shared expense app is live at [Budget Bento](https://budget-bento.darriusssss.chatgpt.site). The public source repository is [darriusnjh/Budget-Bento](https://github.com/darriusnjh/Budget-Bento). The user chose link access with authenticated, invite-only trips.
+[Budget Bento](https://budget-bento.darriusssss.chatgpt.site) is a shared travel expense and budgeting app. The current release adds stop and outing audiences, selectable trip banners, a device theme preference and account profile pictures. The user chose public link access with authenticated, invite-only trips.
 
 ## Current State
 
-The deployed app uses the main branch's application source via a separate Sites release. Do not assume that a push to GitHub publishes a new release. Reuse the Sites project in [.openai/hosting.json](.openai/hosting.json). A different project would have a separate identity namespace, database and receipt bucket. No development server is needed to use the deployment.
+The [repository](https://github.com/darriusnjh/Budget-Bento) and the hosted app use the same application source. Publishing to Sites is a separate step from pushing main. Reuse the project in [.openai/hosting.json](.openai/hosting.json). A different project has its own identity namespace, D1 database and private R2 bucket. Never expose a raw Worker with untrusted identity headers. No development server is needed to use the hosted app.
 
-Anyone may use the fictional sample. Real ledgers require the identity supplied by Sites. Organisers issue one-time links, valid for seven days. No emails are sent by the app. Members share the trip, stop and outing names. Only expense participants can read the corresponding bill, receipt, comments and activity. The organiser has no extra access to bills. Keep the distinction between the Site's public audience and individual trip authorisation. Never expose a raw development Worker with untrusted identity headers.
+Anyone may use the fictional sample, whose changes reset on reload. Real trips require the identity supplied by Sites. Organisers issue one-time links valid for seven days. Only payers and participants can see an expense, receipt, comments and history. Neither trip ownership nor itinerary access grants extra bill access. A participant without access to the containing stop or outing gets the bill under Trip essentials with the group ID stripped. Preserve the original grouping when editing a redacted bill.
 
-The settlement planner consumes all balances on the server and returns only the viewer's transfers. Its exact solver supports 16 people, including outstanding invitations. Payments change confirmed balances after the recipient confirms. PayPal.Me links are optional. Neither transfers nor bank account links are processed by the server. New offline bills queue in memory until the open tab reconnects. Recurrences materialize when the trip loads. Preserve both the source currency and saved SGD conversion rate on existing bills.
+A null audience means all current and future members at that level. Outings always require access to the parent stop. Creators manage sharing. Legacy rows have no recorded creator, so the trip organiser can manage them. Existing trips with a null banner retain their automatic artwork. Profile photos follow the account, are served only to the owner or fellow travellers and remain separate from receipts. Only the light or dark preference persists in browser local storage.
+
+The exact transfer planner supports up to 16 travellers including active invitations. Payments affect confirmed balances only after recipient confirmation. The app sends no money. Preserve the original currency and saved SGD quote on existing bills. Offline purchases queue in memory until reconnection. Recurrences materialise when the trip loads.
 
 ## Next Steps
 
-No outstanding application changes or data recovery work remain. For future changes, start with a failing test, run the full check command and publish the passing commit to the same Site. Never replay the initial SQL migration against an existing database.
+No application changes or data recovery remain. For future work, start with a failing test, run the full checks and release the tested commit to the existing Site. Apply only outstanding SQL migrations once, in order. Never replay the initial schema on an existing database.
 
 ## Verification
 
-A clean checkout passed `npm ci` and `npm run check`. The subsequent payment-matching revision passed the full unit suite, type checking, build and isolated Worker integration test. A separate three-browser-session check on the production bundle used synthetic identities to verify invite redemption, a two-person S$50 split, third-party exclusion and the request, send and confirm flow. Both shares remained S$25 after settlement. The public deployment served the dashboard and OCR assets, redirected sign-in and returned HTTP 401 for an anonymous ledger request. All four D1 tables are present. Browser checks covered desktop and mobile layouts, dated quotes, manual conversion, offline sync, CSV review, itinerary totals and receipt scanning. Real multi-account sign-in and real payments were not exercised on the live deployment.
+The unit tests, TypeScript, production build and isolated Worker checks passed. Local browser tests with three synthetic accounts covered invitations, profile changes, shared banners, restricted itinerary edits, access revocation, participant-only bills and settlement. Checks also covered initial theme selection, saved preferences, all eight artworks, phone and desktop widths, a profile before joining a trip and a local database created before the audience migration. Real multi-account sign-in and payments were not tested on the public deployment.
 
 ## References
 
-- [Setup, usage and limits](README.md)
-- [Trip access and writes](db/service.ts)
-- [Accounting and settlement](lib/ledger.ts)
-- [Compiled Worker integration test](tests/worker.mjs)
+- [Setup, usage, migration commands and limits](README.md)
+- [Access rules and writes](db/service.ts)
+- [Worker integration tests](tests/worker.mjs)

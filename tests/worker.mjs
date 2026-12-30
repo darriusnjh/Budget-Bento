@@ -51,6 +51,7 @@ try {
   const { trip } = await json("anne", {
     action: "create",
     name: "Lisbon",
+    banner: "singapore",
     start: "",
     end: "",
     currency: "EUR",
@@ -63,6 +64,46 @@ try {
   }
   const a = (await json("anne")).me.id,
     b = (await json("bob")).me.id
+  const avatar = "/api?avatar=self",
+    sharedAvatar = "/api?trip=" + trip + "&avatar=" + a
+  const picture = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 255, 217])
+  const jpeg = { "content-type": "image/jpeg" }
+  assert.equal((await call(null, avatar, picture, jpeg)).status, 401)
+  assert.equal((await call("anne", avatar, Buffer.from("<svg/>"), jpeg)).status, 400)
+  assert.equal((await call("anne", avatar, Buffer.alloc(262145), jpeg)).status, 400)
+  assert.equal((await call("anne", avatar, picture, jpeg)).status, 200)
+  const anne = await json("anne")
+  assert.ok(anne.me.avatar)
+  assert.equal((await json("bob")).trip.banner, "singapore")
+  assert.equal(anne.members[0].avatar, anne.me.avatar)
+  assert.ok(!(await call("bob", sharedAvatar, picture, jpeg)).ok)
+  assert.ok(!(await call("stranger", sharedAvatar)).ok)
+  assert.ok(!(await call("bob", avatar)).ok)
+  const seen = await call("bob", sharedAvatar)
+  assert.equal(seen.headers.get("content-type"), "image/jpeg")
+  assert.match(seen.headers.get("cache-control"), /no-store/)
+  assert.deepEqual(Buffer.from(await seen.arrayBuffer()), picture)
+  assert.equal((await call("anne", avatar, picture, jpeg)).status, 200)
+  assert.notEqual((await json("anne")).me.avatar, anne.me.avatar)
+  const bucket = await worker.getR2Bucket("BUCKET")
+  assert.equal((await bucket.list()).objects.length, 1)
+  assert.equal((await call("anne", avatar + "&remove=1", Buffer.alloc(0))).status, 200)
+  assert.equal((await bucket.list()).objects.length, 0)
+  assert.ok(!(await call("bob", sharedAvatar)).ok)
+  assert.ok(!(await json("bob")).members[0].avatar)
+  const stop = await json("anne", { action: "group", trip, parent: "", name: "Market", audience: [a, b] })
+  const outing = await json("anne", {
+    action: "group",
+    trip,
+    parent: stop.id,
+    name: "Rooftop",
+    audience: [a],
+  })
+  assert.deepEqual((await json("cara")).groups, [])
+  assert.deepEqual(
+    (await json("bob")).groups.map((g) => g.id),
+    [stop.id],
+  )
   const { id } = await json("anne", {
     action: "expense",
     trip,
@@ -70,7 +111,7 @@ try {
       title: "Private lunch",
       date: "2026-12-20",
       category: "Food",
-      group: "",
+      group: outing.id,
       note: "",
       amount: "23.50",
       currency: "EUR",
@@ -85,6 +126,19 @@ try {
       repeat: "Never",
     },
   })
+  const bob = await json("bob")
+  assert.equal(bob.entries[0].draft.group, "")
+  assert.ok(!JSON.stringify(bob).includes(outing.id))
+  await json("anne", {
+    action: "group",
+    trip,
+    id: stop.id,
+    version: 1,
+    parent: "",
+    name: "Market",
+    audience: [a],
+  })
+  assert.deepEqual((await json("bob")).groups, [])
   const url = "/api?trip=" + trip + "&receipt=" + id + "&version=1"
   const bytes = readFileSync("public/japan.webp")
   assert.equal((await call("anne", url, bytes, { "Content-Type": "image/webp" })).status, 200)
@@ -106,7 +160,7 @@ try {
   assert.equal((await json("anne")).spent, 1645)
   assert.deepEqual((await json("cara")).entries, [])
   console.log(
-    "Worker checks passed: anonymous and cross-site denial, three identities, D1, R2, splits, visibility and settlement.",
+    "Worker checks passed: anonymous and cross-site denial, three identities, D1, R2, private pictures, banner, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

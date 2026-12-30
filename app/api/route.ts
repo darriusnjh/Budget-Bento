@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { ZodError } from "zod"
 import { getChatGPTUser } from "../chatgpt-auth"
-import { mutate, snapshot, receiptKey, attachReceipt } from "@/db/service"
+import { mutate, snapshot, receiptKey, attachReceipt, avatarKey, saveAvatar } from "@/db/service"
 import { check, InputError } from "@/lib/ledger"
 import { quote } from "@/lib/rates"
 
@@ -22,13 +22,16 @@ async function handle(request: Request) {
     if (!db) throw Error("Missing database")
     const params = new URL(request.url).searchParams
     const trip = params.get("trip") ?? "",
-      id = params.get("receipt")
+      id = params.get("receipt"),
+      avatar = params.get("avatar")
     if (request.method === "GET") {
       if (params.has("rate")) return json(await quote(params.get("rate")!))
-      if (!id) return json(await snapshot(db, account, trip))
-      const key = await receiptKey(db, account, trip, id)
+      if (!id && !avatar) return json(await snapshot(db, account, trip))
+      const key = avatar
+        ? await avatarKey(db, account, trip, avatar)
+        : await receiptKey(db, account, trip, id!)
       const file = await env.BUCKET?.get(key)
-      if (!file) return json({ error: "Receipt unavailable." }, 404)
+      if (!file) return json({ error: "Image unavailable." }, 404)
       return new Response(file.body, {
         headers: {
           ...headers,
@@ -40,10 +43,22 @@ async function handle(request: Request) {
     }
     if (request.headers.get("X-Bento") !== "1" || request.headers.get("Sec-Fetch-Site") === "cross-site")
       return json({ error: "Use Budget Bento to make changes." }, 403)
-    const max = id ? 5242880 : 131072
+    const max = avatar ? 262144 : id ? 5242880 : 131072
     check(Number(request.headers.get("Content-Length")) <= max, "Upload is too large.")
     const bytes = await request.arrayBuffer()
     check(bytes.byteLength <= max, "Upload is too large.")
+    if (avatar) {
+      if (!env.BUCKET) throw Error("Missing storage")
+      const remove = params.get("remove") === "1"
+      check(
+        avatar === "self" &&
+          !id &&
+          (remove ? !bytes.byteLength : request.headers.get("Content-Type") === "image/jpeg"),
+        "Invalid profile picture.",
+      )
+      await saveAvatar(db, env.BUCKET, account, remove ? null : bytes)
+      return json({ ok: true })
+    }
     if (id) {
       if (!env.BUCKET) throw Error("Missing storage")
       await attachReceipt(db, env.BUCKET, account, trip, id, Number(params.get("version")), bytes)

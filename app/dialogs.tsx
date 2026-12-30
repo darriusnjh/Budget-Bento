@@ -1,7 +1,8 @@
 "use client"
 import { useState, type FormEvent } from "react"
 import { Check, Copy, Link2, LockKeyhole, LogIn, Plus, Send, UserPlus } from "lucide-react"
-import { type Entry } from "@/lib/model"
+import { banners, tripBanner, type Banner, type Entry } from "@/lib/model"
+import ProfileForm from "./profile"
 import {
   Avatar,
   CategoryIcon,
@@ -33,6 +34,17 @@ function BudgetInput({ value = 0 }: { value?: number }) {
     </label>
   )
 }
+const labels: Record<Banner, string> = {
+  japan: "Japan",
+  coast: "Coast",
+  alpine: "Alps",
+  islands: "Islands",
+  nordic: "Aurora",
+  singapore: "Singapore",
+  paris: "Paris",
+  dunes: "Dunes",
+}
+
 export function TripForm({
   mode,
   code,
@@ -45,10 +57,12 @@ export function TripForm({
     joining = mode === "Join trip",
     trip = editing ? s.trip : undefined
   const [currency, set] = useState(trip?.currency ?? "SGD")
+  const [banner, setBanner] = useState(trip?.banner ?? null)
   function submit(e: FormEvent<HTMLFormElement>) {
     const data = fields(e)
     save({
       ...data,
+      banner,
       action: editing ? "settings" : joining ? "join" : "create",
       budget: data.budget || "0",
       code: String(data.code || "")
@@ -90,6 +104,22 @@ export function TripForm({
             Default spending currency
             <Currency value={currency} change={set} />
           </label>
+          <fieldset>
+            <legend>Trip banner</legend>
+            <div className="bannerPicker">
+              {[null, ...banners].map((b) => (
+                <button
+                  key={b ?? "auto"}
+                  type="button"
+                  aria-pressed={banner === b}
+                  onClick={() => setBanner(b)}
+                >
+                  <span className={b ?? "autoBanner"}>{banner === b && <Check size={16} />}</span>
+                  {b ? labels[b] : "Auto"}
+                </button>
+              ))}
+            </div>
+          </fieldset>
         </>
       )}
       {!editing && (
@@ -113,12 +143,83 @@ export function TripForm({
     </form>
   )
 }
+function GroupForm({ dialog }: { dialog: Dialog }) {
+  const { s, save, busy } = useApp()
+  const group = s.groups.find((g) => g.id === dialog.id)
+  const parent = group?.parent ?? dialog.group ?? ""
+  const stop = s.groups.find((g) => g.id === parent)
+  const people = s.members.filter((m) => !stop?.audience || stop.audience.includes(m.id))
+  const me = s.me.id
+  const [scope, setScope] = useState(
+    !group?.audience ? "all" : group.audience.length === 1 || people.length === 1 ? "me" : "some",
+  )
+  const [selected, select] = useState(
+    people.filter((m) => group?.audience?.includes(m.id) || m.id === me).map((m) => m.id),
+  )
+  function submit(ev: FormEvent<HTMLFormElement>) {
+    const audience = scope === "all" ? null : scope === "me" ? [me] : selected
+    save({ action: "group", id: group?.id, version: group?.version, name: fields(ev).name, parent, audience })
+  }
+  return (
+    <form className="form" onSubmit={submit}>
+      <label>
+        {parent ? "Outing" : "Stop"} name
+        <input
+          name="name"
+          maxLength={60}
+          required
+          defaultValue={group?.name}
+          placeholder={parent ? "e.g. Museum day" : "e.g. Barcelona"}
+        />
+      </label>
+      <label>
+        Who can see this?
+        <select value={scope} onChange={(ev) => setScope(ev.target.value)}>
+          <option value="all">{parent ? "Everyone who can see the stop" : "Everyone on the trip"}</option>
+          <option value="me">Only me</option>
+          <option value="some" disabled={people.length === 1}>
+            Choose travellers
+          </option>
+        </select>
+      </label>
+      {scope === "some" && (
+        <fieldset>
+          <legend>Visible to</legend>
+          {people.map((m) => (
+            <label key={m.id} className="check">
+              <input
+                type="checkbox"
+                checked={selected.includes(m.id)}
+                disabled={m.id === me}
+                onChange={(ev) =>
+                  select(ev.target.checked ? [...selected, m.id] : selected.filter((id) => id !== m.id))
+                }
+              />
+              <Avatar member={m} />
+              {person(s, m.id)}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <small>
+        {parent
+          ? "Only people who can see " + stop?.name + " can see this outing."
+          : "Hiding a stop also hides its outings. Outings set to everyone follow this audience."}{" "}
+        Bills stay visible to their participants.
+      </small>
+      <button className="primary" disabled={busy || (scope === "some" && selected.length < 2)}>
+        {group ? "Save changes" : dialog.title}
+      </button>
+    </form>
+  )
+}
+
 function Travellers() {
   const { s, guest, save, busy, invite, open } = useApp()
   const [copied, copy] = useState(false)
   return (
     <div className="form">
-      <p>Trip members see the itinerary. Expenses and receipts are only visible to their participants.</p>
+      <p>Each stop and outing has its own audience. Only participants can see a bill or its receipt.</p>
       <div>
         {s.members.map((m) => (
           <div className="personRow" key={m.id}>
@@ -128,6 +229,11 @@ function Travellers() {
               {m.id === s.me.id ? " (you)" : ""}
             </span>
             {m.id === s.trip.owner && <small>Organiser</small>}
+            {m.id === s.me.id && (
+              <button className="text" onClick={() => open("My profile")}>
+                My profile
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -391,6 +497,7 @@ export function DialogBody({ dialog: d }: { dialog: Dialog }) {
         <div className="form">
           {s.trips.map((t) => (
             <button className="personRow" key={t.id} onClick={() => selectTrip(t.id)}>
+              <i className={"thumb " + tripBanner(t)} />
               <span>
                 {t.name}
                 <small>
@@ -445,27 +552,12 @@ export function DialogBody({ dialog: d }: { dialog: Dialog }) {
         />
       )
     case "Add stop":
+    case "Edit stop":
     case "Add outing":
-      return (
-        <form
-          className="form"
-          onSubmit={(ev) => save({ action: "group", name: fields(ev).name, parent: d.group ?? "" })}
-        >
-          <label>
-            {d.group ? "Outing" : "Stop"} name
-            <input
-              name="name"
-              maxLength={60}
-              required
-              placeholder={d.group ? "e.g. Museum day" : "e.g. Barcelona"}
-            />
-          </label>
-          <small>Everyone on the trip can see this name.</small>
-          <button className="primary" disabled={busy}>
-            {d.title}
-          </button>
-        </form>
-      )
+    case "Edit outing":
+      return <GroupForm dialog={d} />
+    case "My profile":
+      return <ProfileForm />
     case "Expense details":
     case "Payment":
       return e ? <Details e={e} /> : null

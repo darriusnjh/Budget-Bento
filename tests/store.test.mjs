@@ -293,3 +293,92 @@ test("splitting a private chain reveals a transfer, but neither unrelated bill",
     ["Second"],
   )
 })
+
+test("private stops and outings stay hidden even from an organiser who shares the bill", async () => {
+  const { send, view, b, c, post } = await setup()
+  const stop = await send("second", "group", { name: "Surprise", parent: "", audience: [b, c] })
+  const outing = await send("second", "group", { name: "Secret picnic", parent: stop.id, audience: [b] })
+  const shared = await send("other", "group", { name: "Ferry", parent: stop.id })
+  await post({ group: outing.id }, "second")
+  const owner = await view("owner")
+  assert.equal(owner.spent, 1500)
+  assert.equal(owner.entries[0].draft.group, "")
+  assert.deepEqual(owner.groups, [])
+  for (const hidden of [stop.id, outing.id, shared.id, "Surprise", "Secret picnic", "Ferry"])
+    assert.ok(!JSON.stringify(owner).includes(hidden))
+  const other = await view("other")
+  assert.deepEqual(
+    other.groups.map((g) => g.name),
+    ["Surprise", "Ferry"],
+  )
+  assert.equal(other.entries.length, 0)
+  assert.equal((await view("second")).entries[0].draft.group, outing.id)
+  await assert.rejects(post({ group: outing.id }))
+  await assert.rejects(send("owner", "group", { name: "Guess", parent: stop.id }))
+})
+
+test("selected audiences include the creator and only active members who can see the parent", async () => {
+  const { send, a, b, c } = await setup()
+  const invite = await send("owner", "invite")
+  for (const audience of [[], [b], [a, a], [a, crypto.randomUUID()], [a, invite.id]])
+    await assert.rejects(send("owner", "group", { name: "No", parent: "", audience }))
+  const stop = await send("owner", "group", { name: "Rome", parent: "", audience: [a, b] })
+  await assert.rejects(send("second", "group", { name: "No", parent: stop.id, audience: [b, c] }))
+  await assert.rejects(send("second", "group", { name: "No", id: stop.id, parent: "", version: 1 }))
+  await assert.rejects(send("owner", "group", { name: "No", id: stop.id, parent: stop.id, version: 1 }))
+})
+
+test("only creators can change visibility, with version checks and immediate descendant redaction", async () => {
+  const { send, view, a, b, post } = await setup()
+  const stop = await send("second", "group", { name: "Porto", parent: "" })
+  const outing = await send("owner", "group", { name: "Boat ride", parent: stop.id })
+  const bill = await post({ group: outing.id })
+  const edit = { id: stop.id, parent: "", name: "New stop", version: 1, audience: [b] }
+  await assert.rejects(send("owner", "group", edit))
+  await send("second", "group", edit)
+  await assert.rejects(send("second", "group", { ...edit, audience: null }))
+  const hidden = await view("owner")
+  assert.deepEqual(hidden.groups, [])
+  assert.equal(hidden.entries[0].draft.group, "")
+  await send("owner", "expense", {
+    id: bill.id,
+    version: 1,
+    draft: { ...hidden.entries[0].draft, note: "Change" },
+  })
+  assert.equal((await view("second")).entries[0].draft.group, outing.id)
+  await send("second", "group", { ...edit, version: 2, audience: [a, b] })
+  assert.equal((await view("owner")).groups.length, 2)
+  assert.equal((await view("owner")).groups[0].version, 3)
+  assert.equal((await view("owner")).entries[0].draft.group, outing.id)
+  assert.equal((await view("other")).groups.length, 0)
+})
+
+test("existing stops remain visible and their trip organiser can limit sharing", async () => {
+  const { db, send, view, trip, a } = await setup()
+  const id = crypto.randomUUID()
+  await db
+    .prepare("INSERT INTO groups(id,trip,parent,name) VALUES(?,?,?,?)")
+    .bind(id, trip, "", "Legacy")
+    .run()
+  assert.equal((await view("second")).groups[0].creator, a)
+  await send("owner", "group", { id, name: "Legacy", parent: "", version: 1, audience: [a] })
+  assert.equal((await view("second")).groups.length, 0)
+})
+
+test("trip banners are shared, allowlisted, and controlled by the organiser", async () => {
+  const { send, view, db } = await setup()
+  await assert.rejects(send("other", "settings", { ...settings, banner: "alpine" }))
+  await assert.rejects(send("owner", "settings", { ...settings, banner: "https://example.test/tracker" }))
+  await send("owner", "settings", { ...settings, banner: "alpine" })
+  assert.equal((await view("second")).trip.banner, "alpine")
+  await send("owner", "settings", settings)
+  assert.equal((await view("owner")).trips[0].banner, "alpine")
+  const { trip } = await mutate(db, "owner", {
+    action: "create",
+    ...settings,
+    display: "Alex",
+    budget: "300",
+    banner: "islands",
+  })
+  assert.equal((await snapshot(db, "owner", trip)).trip.banner, "islands")
+})

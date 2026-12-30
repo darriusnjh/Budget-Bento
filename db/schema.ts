@@ -7,6 +7,7 @@ export const trips = sqliteTable("trips", {
   start: text().notNull(),
   end: text().notNull(),
   currency: text().notNull(),
+  banner: text(),
 })
 const trip = () =>
   text("trip")
@@ -35,9 +36,18 @@ export const groups = sqliteTable(
     trip: trip(),
     name: text().notNull(),
     parent: text().notNull(),
+    creator: text(),
+    audience: text(),
+    version: integer().notNull().default(1),
   },
   (t) => [index("trip_groups").on(t.trip)],
 )
+
+export const profiles = sqliteTable("profiles", {
+  account: text().primaryKey(),
+  photo: text().notNull(),
+  version: integer().notNull(),
+})
 
 export const entries = sqliteTable(
   "entries",
