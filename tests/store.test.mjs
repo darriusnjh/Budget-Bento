@@ -1,206 +1,263 @@
-import {DatabaseSync} from "node:sqlite"
-import {readFileSync,readdirSync} from "node:fs"
-import {test} from "node:test"
+import { DatabaseSync } from "node:sqlite"
+import { readFileSync, readdirSync } from "node:fs"
+import { test } from "node:test"
 import assert from "node:assert/strict"
-import {snapshot, mutate, receiptKey, attachReceipt} from "../db/service.ts"
-import {quote} from "../lib/rates.ts"
+import { snapshot, mutate, receiptKey, attachReceipt } from "../db/service.ts"
+import { quote } from "../lib/rates.ts"
 
-function database(){
+function database() {
   const sql = new DatabaseSync(":memory:")
-  for(const file of readdirSync("drizzle").filter(f=>f.endsWith(".sql")).sort())
-    sql.exec(readFileSync("drizzle/"+file,"utf8"))
+  for (const file of readdirSync("drizzle")
+    .filter((f) => f.endsWith(".sql"))
+    .sort())
+    sql.exec(readFileSync("drizzle/" + file, "utf8"))
   return {
-    prepare(query){
-      const stmt=sql.prepare(query)
-      let params=[]
+    prepare(query) {
+      const stmt = sql.prepare(query)
+      let params = []
       return {
-        bind(...values){params=values;return this},
-        async first(){return stmt.get(...params)??null},
-        async all(){return {results:stmt.all(...params)}},
-        async run(){return {meta:stmt.run(...params)}}
+        bind(...values) {
+          params = values
+          return this
+        },
+        async first() {
+          return stmt.get(...params) ?? null
+        },
+        async all() {
+          return { results: stmt.all(...params) }
+        },
+        async run() {
+          return { meta: stmt.run(...params) }
+        },
       }
     },
-    async batch(stmts){
+    async batch(stmts) {
       sql.exec("BEGIN")
-      try{const result=[];for(const stmt of stmts)result.push(await stmt.run());sql.exec("COMMIT");return result}
-      catch(e){sql.exec("ROLLBACK");throw e}
-    }
+      try {
+        const result = []
+        for (const stmt of stmts) result.push(await stmt.run())
+        sql.exec("COMMIT")
+        return result
+      } catch (e) {
+        sql.exec("ROLLBACK")
+        throw e
+      }
+    },
   }
 }
-const settings={name:"Spain",start:"2026-08-01",end:"2026-08-15",currency:"EUR"}
-async function setup(){
-  const db=database()
-  const {trip}=await mutate(db,"owner",{action:"create",...settings,display:"Alex",budget:"500"})
-  const send=(who,action,data={})=>mutate(db,who,{trip,action,...data})
-  const view=(who)=>snapshot(db,who,trip)
-  const {code}=await send("owner","invite")
-  await send("second","join",{code,display:"Bo",budget:"200"})
-  await send("other","join",{code:(await send("owner","invite")).code,display:"Cy",budget:"800"})
-  const a=(await view("owner")).me.id,b=(await view("second")).me.id,c=(await view("other")).me.id
-  const draft={title:"Hidden lunch",date:"2026-08-03",category:"Food",note:"Quiet table",group:"",
-    amount:"20",currency:"EUR",rate:"1.5",source:"Manual",refund:false,paid:{[a]:"20"},
-    people:[a,b],weights:{},split:"Equal",items:[],repeat:"Never"}
-  const post=(data={},who="owner")=>send(who,"expense",{draft:{...draft,...data}})
-  return {db,trip,send,view,code,a,b,c,draft,post}
+const settings = { name: "Spain", start: "2026-08-01", end: "2026-08-15", currency: "EUR" }
+async function setup() {
+  const db = database()
+  const { trip } = await mutate(db, "owner", {
+    action: "create",
+    ...settings,
+    display: "Alex",
+    budget: "500",
+  })
+  const send = (who, action, data = {}) => mutate(db, who, { trip, action, ...data })
+  const view = (who) => snapshot(db, who, trip)
+  const { code } = await send("owner", "invite")
+  await send("second", "join", { code, display: "Bo", budget: "200" })
+  await send("other", "join", { code: (await send("owner", "invite")).code, display: "Cy", budget: "800" })
+  const a = (await view("owner")).me.id,
+    b = (await view("second")).me.id,
+    c = (await view("other")).me.id
+  const draft = {
+    title: "Hidden lunch",
+    date: "2026-08-03",
+    category: "Food",
+    note: "Quiet table",
+    group: "",
+    amount: "20",
+    currency: "EUR",
+    rate: "1.5",
+    source: "Manual",
+    refund: false,
+    paid: { [a]: "20" },
+    people: [a, b],
+    weights: {},
+    split: "Equal",
+    items: [],
+    repeat: "Never",
+  }
+  const post = (data = {}, who = "owner") => send(who, "expense", { draft: { ...draft, ...data } })
+  return { db, trip, send, view, code, a, b, c, draft, post }
 }
-test("trip admission requires a single-use invite and private budgets stay personal",async()=>{
-  const {db,trip,send,view,code}=await setup()
-  assert.deepEqual((await snapshot(db,"stranger")).trips,[])
+test("trip admission requires a single-use invite and private budgets stay personal", async () => {
+  const { db, trip, send, view, code } = await setup()
+  assert.deepEqual((await snapshot(db, "stranger")).trips, [])
   await assert.rejects(view("stranger"))
-  await assert.rejects(send("stranger","join",{code,display:"Eve",budget:"10"}))
-  await assert.rejects(send("other","invite"))
-  const invite=await send("owner","invite")
-  await send("owner","revoke",{id:invite.id})
-  await assert.rejects(send("stranger","join",{code:invite.code,display:"Eve",budget:"10"}))
-  await send("second","budget",{budget:"88.88"})
-  assert.equal((await view("second")).me.budget,8888)
-  const s=await view("owner")
-  assert.equal(s.me.budget,50000)
-  assert.equal(s.trips[0].id,trip)
-  assert.equal(s.members.length,3)
-  for(const m of s.members)assert.deepEqual(Object.keys(m).sort(),["id","name"])
-  assert.doesNotMatch(JSON.stringify(s),/8888|second|stranger/)
+  await assert.rejects(send("stranger", "join", { code, display: "Eve", budget: "10" }))
+  await assert.rejects(send("other", "invite"))
+  const invite = await send("owner", "invite")
+  await send("owner", "revoke", { id: invite.id })
+  await assert.rejects(send("stranger", "join", { code: invite.code, display: "Eve", budget: "10" }))
+  await send("second", "budget", { budget: "88.88" })
+  assert.equal((await view("second")).me.budget, 8888)
+  const s = await view("owner")
+  assert.equal(s.me.budget, 50000)
+  assert.equal(s.trips[0].id, trip)
+  assert.equal(s.members.length, 3)
+  for (const m of s.members) assert.deepEqual(Object.keys(m).sort(), ["id", "name"])
+  assert.doesNotMatch(JSON.stringify(s), /8888|second|stranger/)
 })
-test("membership alone confers no expense, receipt, comment or history access, even to the owner",async()=>{
-  const {db,trip,send,view,b,c,post}=await setup()
-  const {id}=await post({paid:{[b]:"20"},people:[b,c]},"second")
-  await send("second","comment",{id,text:"Confidential"})
-  const bo=await view("second")
-  assert.equal(bo.spent,1500)
-  assert.equal(bo.net,1500)
-  assert.equal((await view("other")).net,-1500)
-  assert.deepEqual(bo.plan,[{from:c,to:b,total:1500}])
-  const owner=await view("owner")
-  assert.deepEqual(owner.entries,[])
-  assert.deepEqual(owner.plan,[])
-  assert.equal(owner.spent,0)
-  assert.doesNotMatch(JSON.stringify(owner),/Hidden lunch|Confidential|Quiet table/)
-  await assert.rejects(send("owner","comment",{id,text:"Hi"}))
-  await assert.rejects(send("owner","delete",{id,version:2}))
-  await assert.rejects(receiptKey(db,"owner",trip,id))
+test("membership alone confers no expense, receipt, comment or history access, even to the owner", async () => {
+  const { db, trip, send, view, b, c, post } = await setup()
+  const { id } = await post({ paid: { [b]: "20" }, people: [b, c] }, "second")
+  await send("second", "comment", { id, text: "Confidential" })
+  const bo = await view("second")
+  assert.equal(bo.spent, 1500)
+  assert.equal(bo.net, 1500)
+  assert.equal((await view("other")).net, -1500)
+  assert.deepEqual(bo.plan, [{ from: c, to: b, total: 1500 }])
+  const owner = await view("owner")
+  assert.deepEqual(owner.entries, [])
+  assert.deepEqual(owner.plan, [])
+  assert.equal(owner.spent, 0)
+  assert.doesNotMatch(JSON.stringify(owner), /Hidden lunch|Confidential|Quiet table/)
+  await assert.rejects(send("owner", "comment", { id, text: "Hi" }))
+  await assert.rejects(send("owner", "delete", { id, version: 2 }))
+  await assert.rejects(receiptKey(db, "owner", trip, id))
 })
-test("server recalculates shares, rejects outsiders, stale writes and disclosure via edits",async()=>{
-  const {send,view,post,a,b,c,draft}=await setup()
-  await assert.rejects(post({people:[b],paid:{[b]:"20"}}))
-  await assert.rejects(post({people:[a,crypto.randomUUID()]}))
-  await assert.rejects(post({group:crypto.randomUUID()}))
-  await assert.rejects(post({date:"2026-02-30"}))
-  const {id}=await post({total:999999,shares:{[b]:1}})
-  assert.equal((await view("second")).spent,1500)
-  await assert.rejects(send("second","expense",{draft,id,version:1}))
-  await assert.rejects(send("owner","expense",{draft:{...draft,people:[a,c]},id,version:1}))
-  await send("owner","expense",{draft:{...draft,rate:"2"},id,version:1})
-  await assert.rejects(send("owner","expense",{draft,id,version:1}))
-  await send("owner","delete",{id,version:2})
-  assert.equal((await view("second")).spent,0)
-  await send("owner","restore",{id,version:3})
-  assert.equal((await view("second")).spent,2000)
+test("server recalculates shares, rejects outsiders, stale writes and disclosure via edits", async () => {
+  const { send, view, post, a, b, c, draft } = await setup()
+  await assert.rejects(post({ people: [b], paid: { [b]: "20" } }))
+  await assert.rejects(post({ people: [a, crypto.randomUUID()] }))
+  await assert.rejects(post({ group: crypto.randomUUID() }))
+  await assert.rejects(post({ date: "2026-02-30" }))
+  const { id } = await post({ total: 999999, shares: { [b]: 1 } })
+  assert.equal((await view("second")).spent, 1500)
+  await assert.rejects(send("second", "expense", { draft, id, version: 1 }))
+  await assert.rejects(send("owner", "expense", { draft: { ...draft, people: [a, c] }, id, version: 1 }))
+  await send("owner", "expense", { draft: { ...draft, rate: "2" }, id, version: 1 })
+  await assert.rejects(send("owner", "expense", { draft, id, version: 1 }))
+  await send("owner", "delete", { id, version: 2 })
+  assert.equal((await view("second")).spent, 0)
+  await send("owner", "restore", { id, version: 3 })
+  assert.equal((await view("second")).spent, 2000)
 })
-test("payment proposals require the other party to confirm and never spend the budget twice",async()=>{
-  const {send,view,a,post}=await setup()
+test("payment proposals require the other party to confirm and never spend the budget twice", async () => {
+  const { send, view, a, post } = await setup()
   await post()
-  const {id}=await send("second","payment",{to:a,amount:"15"})
-  assert.equal((await view("second")).net,-1500)
-  assert.deepEqual((await view("second")).plan,[])
-  assert.deepEqual((await view("other")).entries,[])
-  await assert.rejects(send("second","confirm",{id,version:1}))
-  await assert.rejects(send("other","confirm",{id,version:1}))
-  await send("owner","confirm",{id,version:1})
-  assert.equal((await view("second")).spent,1500)
-  assert.equal((await view("second")).net,0)
-  assert.deepEqual((await view("owner")).plan,[])
-  await assert.rejects(send("owner","confirm",{id,version:1}))
+  const { id } = await send("second", "payment", { to: a, amount: "15" })
+  assert.equal((await view("second")).net, -1500)
+  assert.deepEqual((await view("second")).plan, [])
+  assert.deepEqual((await view("other")).entries, [])
+  await assert.rejects(send("second", "confirm", { id, version: 1 }))
+  await assert.rejects(send("other", "confirm", { id, version: 1 }))
+  await send("owner", "confirm", { id, version: 1 })
+  assert.equal((await view("second")).spent, 1500)
+  assert.equal((await view("second")).net, 0)
+  assert.deepEqual((await view("owner")).plan, [])
+  await assert.rejects(send("owner", "confirm", { id, version: 1 }))
 })
-test("repeats are posted exactly once, preserve their original rate and can be stopped",async()=>{
-  const {post,view,send}=await setup()
-  const {id}=await post({date:"2024-01-31",repeat:"Monthly",until:"2024-03-31"})
-  const s=await view("owner")
-  assert.equal(s.entries.length,3)
-  assert.equal(s.spent,4500)
-  assert.equal((await view("second")).entries.length,3)
-  await send("owner","stop",{id,version:1})
-  assert.equal((await view("owner")).entries.length,3)
+test("repeats are posted exactly once, preserve their original rate and can be stopped", async () => {
+  const { post, view, send } = await setup()
+  const { id } = await post({ date: "2024-01-31", repeat: "Monthly", until: "2024-03-31" })
+  const s = await view("owner")
+  assert.equal(s.entries.length, 3)
+  assert.equal(s.spent, 4500)
+  assert.equal((await view("second")).entries.length, 3)
+  await send("owner", "stop", { id, version: 1 })
+  assert.equal((await view("owner")).entries.length, 3)
 })
-test("stop and outing IDs are scoped to a trip and personal expense amounts stay private",async()=>{
-  const {view,send,post,a}=await setup()
-  const stop=await send("owner","group",{name:"Madrid",parent:""})
-  const outing=await send("owner","group",{name:"Prado",parent:stop.id})
-  await assert.rejects(send("owner","group",{name:"Too deep",parent:outing.id}))
-  await post({people:[a],group:outing.id})
-  assert.equal((await view("owner")).spent,3000)
-  assert.equal((await view("second")).spent,0)
-  assert.equal((await view("second")).groups.length,2)
+test("stop and outing IDs are scoped to a trip and personal expense amounts stay private", async () => {
+  const { view, send, post, a } = await setup()
+  const stop = await send("owner", "group", { name: "Madrid", parent: "" })
+  const outing = await send("owner", "group", { name: "Prado", parent: stop.id })
+  await assert.rejects(send("owner", "group", { name: "Too deep", parent: outing.id }))
+  await post({ people: [a], group: outing.id })
+  assert.equal((await view("owner")).spent, 3000)
+  assert.equal((await view("second")).spent, 0)
+  assert.equal((await view("second")).groups.length, 2)
 })
-test("exchange quotes validate provider, pair and rate; outages never silently default to parity",async()=>{
-  const good={base:"EUR",quote:"SGD",date:new Date().toISOString().slice(0,10),rate:1.5091}
-  const source=data=>async (url,options)=>{assert.equal(options.redirect,"manual");assert.match(url,/EUR\/SGD/i);return Response.json(data)}
-  assert.deepEqual(await quote("EUR",source(good)),{rate:"1.5091",date:good.date})
-  for(const bad of [{base:"USD"},{quote:"USD"},{rate:0},{date:"1999-01-01"},{rate:"NaN"}])
-    await assert.rejects(quote("EUR",source({...good,...bad})))
-  await assert.rejects(quote("EUR",async()=>new Response("",{status:503})))
+test("exchange quotes validate provider, pair and rate; outages never silently default to parity", async () => {
+  const good = { base: "EUR", quote: "SGD", date: new Date().toISOString().slice(0, 10), rate: 1.5091 }
+  const source = (data) => async (url, options) => {
+    assert.equal(options.redirect, "manual")
+    assert.match(url, /EUR\/SGD/i)
+    return Response.json(data)
+  }
+  assert.deepEqual(await quote("EUR", source(good)), { rate: "1.5091", date: good.date })
+  for (const bad of [{ base: "USD" }, { quote: "USD" }, { rate: 0 }, { date: "1999-01-01" }, { rate: "NaN" }])
+    await assert.rejects(quote("EUR", source({ ...good, ...bad })))
+  await assert.rejects(quote("EUR", async () => new Response("", { status: 503 })))
 })
 
-test("receipt uploads are authorized before storage, versioned and hidden from unrelated members",async()=>{
-  const {db,trip,post}=await setup()
-  const {id}=await post()
-  const uploads=new Map()
-  const bucket={async put(key,bytes){uploads.set(key,bytes)},async delete(key){uploads.delete(key)}}
-  const file=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13]).buffer
-  const upload=(who,bytes=file)=>attachReceipt(db,bucket,who,trip,id,1,bytes)
+test("receipt uploads are authorized before storage, versioned and hidden from unrelated members", async () => {
+  const { db, trip, post } = await setup()
+  const { id } = await post()
+  const uploads = new Map()
+  const bucket = {
+    async put(key, bytes) {
+      uploads.set(key, bytes)
+    },
+    async delete(key) {
+      uploads.delete(key)
+    },
+  }
+  const file = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]).buffer
+  const upload = (who, bytes = file) => attachReceipt(db, bucket, who, trip, id, 1, bytes)
   await assert.rejects(upload("other"))
   await assert.rejects(upload("second"))
-  await assert.rejects(upload("owner",new TextEncoder().encode("<svg/>").buffer))
-  assert.equal(uploads.size,0)
+  await assert.rejects(upload("owner", new TextEncoder().encode("<svg/>").buffer))
+  assert.equal(uploads.size, 0)
   await upload("owner")
-  assert.equal(uploads.has(await receiptKey(db,"second",trip,id)),true)
-  await assert.rejects(receiptKey(db,"other",trip,id))
+  assert.equal(uploads.has(await receiptKey(db, "second", trip, id)), true)
+  await assert.rejects(receiptKey(db, "other", trip, id))
   await assert.rejects(upload("owner"))
-  assert.equal(uploads.size,1)
+  assert.equal(uploads.size, 1)
 })
 
-test("retries never double-count a purchase and the trip picker reports private totals",async()=>{
-  const {db,trip,a,send,view,draft}=await setup()
-  const requestId=crypto.randomUUID()
-  const first=await send("owner","expense",{draft,requestId})
-  const again=await send("owner","expense",{draft,requestId})
-  assert.equal(again.id,first.id)
-  await assert.rejects(send("second","expense",{draft,requestId}))
-  await assert.rejects(send("owner","expense",{draft:{...draft,title:"Different bill"},requestId}))
-  assert.equal((await view("second")).spent,1500)
-  await send("owner","expense",{draft:{...draft,people:[a]}})
-  await mutate(db,"owner",{action:"create",...settings,name:"Second trip",display:"Alex",budget:"200"})
-  const mine=(await snapshot(db,"owner")).trips
-  assert.equal(mine.length,2)
-  assert.equal(mine.find(t=>t.id===trip).spent,4500)
-  assert.equal(mine.find(t=>t.id===trip).budget,50000)
-  assert.equal((await view("second")).trips[0].spent,1500)
-  assert.equal((await view("other")).trips[0].spent,0)
+test("retries never double-count a purchase and the trip picker reports private totals", async () => {
+  const { db, trip, a, send, view, draft } = await setup()
+  const requestId = crypto.randomUUID()
+  const first = await send("owner", "expense", { draft, requestId })
+  const again = await send("owner", "expense", { draft, requestId })
+  assert.equal(again.id, first.id)
+  await assert.rejects(send("second", "expense", { draft, requestId }))
+  await assert.rejects(send("owner", "expense", { draft: { ...draft, title: "Different bill" }, requestId }))
+  assert.equal((await view("second")).spent, 1500)
+  await send("owner", "expense", { draft: { ...draft, people: [a] } })
+  await mutate(db, "owner", {
+    action: "create",
+    ...settings,
+    name: "Second trip",
+    display: "Alex",
+    budget: "200",
+  })
+  const mine = (await snapshot(db, "owner")).trips
+  assert.equal(mine.length, 2)
+  assert.equal(mine.find((t) => t.id === trip).spent, 4500)
+  assert.equal(mine.find((t) => t.id === trip).budget, 50000)
+  assert.equal((await view("second")).trips[0].spent, 1500)
+  assert.equal((await view("other")).trips[0].spent, 0)
 })
-test("requests can be marked sent only by the debtor, then confirmed by the creditor",async()=>{
-  const {post,send,view,b}=await setup()
+test("requests can be marked sent only by the debtor, then confirmed by the creditor", async () => {
+  const { post, send, view, b } = await setup()
   await post()
-  const {id}=await send("owner","request",{to:b,amount:"15"})
-  await assert.rejects(send("owner","sent",{id,version:1}))
-  await send("second","sent",{id,version:1})
-  assert.equal((await view("owner")).net,1500)
-  await send("owner","confirm",{id,version:2})
-  assert.equal((await view("owner")).net,0)
-  assert.equal((await view("second")).net,0)
+  const { id } = await send("owner", "request", { to: b, amount: "15" })
+  await assert.rejects(send("owner", "sent", { id, version: 1 }))
+  await send("second", "sent", { id, version: 1 })
+  assert.equal((await view("owner")).net, 1500)
+  await send("owner", "confirm", { id, version: 2 })
+  assert.equal((await view("owner")).net, 0)
+  assert.equal((await view("second")).net, 0)
 })
 
-test("optional PayPal.Me requests are restricted to the two parties and validated as handles",async()=>{
-  const {send,view,b}=await setup()
-  const payment={to:b,amount:"7.50",paypal:"Travels123"}
-  await assert.rejects(send("owner","request",{...payment,paypal:"https://untrusted.example/"}))
-  await send("owner","request",payment)
-  assert.equal((await view("second")).entries[0].paypal,"Travels123")
-  assert.deepEqual((await view("other")).entries,[])
+test("optional PayPal.Me requests are restricted to the two parties and validated as handles", async () => {
+  const { send, view, b } = await setup()
+  const payment = { to: b, amount: "7.50", paypal: "Travels123" }
+  await assert.rejects(send("owner", "request", { ...payment, paypal: "https://untrusted.example/" }))
+  await send("owner", "request", payment)
+  assert.equal((await view("second")).entries[0].paypal, "Travels123")
+  assert.deepEqual((await view("other")).entries, [])
 })
 
-test("an expense queued offline cannot be synced into another traveller's session",async()=>{
-  const {send,draft,a}=await setup()
-  const data={draft,requestId:crypto.randomUUID(),expectedMember:a}
-  await assert.rejects(send("second","expense",data))
-  const {id}=await send("owner","expense",data)
-  assert.equal(id,data.requestId)
+test("an expense queued offline cannot be synced into another traveller's session", async () => {
+  const { send, draft, a } = await setup()
+  const data = { draft, requestId: crypto.randomUUID(), expectedMember: a }
+  await assert.rejects(send("second", "expense", data))
+  const { id } = await send("owner", "expense", data)
+  assert.equal(id, data.requestId)
 })

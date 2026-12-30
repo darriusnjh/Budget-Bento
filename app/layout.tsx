@@ -1,11 +1,16 @@
-import type {Metadata} from "next"
+import type { Metadata } from "next"
 import "./globals.css"
 
-export const metadata: Metadata={
-  title:"Budget Bento • Travel expenses",
-  description:"Track your travel budget, split bills with friends and settle up in SGD.",
-  referrer:"no-referrer",icons:{icon:"/favicon.svg"}
+export const metadata: Metadata = {
+  title: "Budget Bento • Travel expenses",
+  description: "Track your travel budget, split bills with friends and settle up in SGD.",
+  referrer: "no-referrer",
+  icons: { icon: "/favicon.svg" },
 }
-export default function RootLayout({children}:{children: React.ReactNode}){
-  return <html lang="en"><body>{children}</body></html>
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  )
 }

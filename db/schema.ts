@@ -1,36 +1,51 @@
-import {sqliteTable, text, integer, uniqueIndex, index} from "drizzle-orm/sqlite-core"
+import { sqliteTable, text, integer, uniqueIndex, index } from "drizzle-orm/sqlite-core"
 
-export const trips=sqliteTable("trips",{
-  id:text().primaryKey(),
-  owner:text().notNull(),
-  name:text().notNull(),
-  start:text().notNull(),
-  end:text().notNull(),
-  currency:text().notNull(),
+export const trips = sqliteTable("trips", {
+  id: text().primaryKey(),
+  owner: text().notNull(),
+  name: text().notNull(),
+  start: text().notNull(),
+  end: text().notNull(),
+  currency: text().notNull(),
 })
-const trip=()=>text("trip").notNull().references(()=>trips.id)
+const trip = () =>
+  text("trip")
+    .notNull()
+    .references(() => trips.id)
 
-export const members=sqliteTable("members",{
-  id:text().primaryKey(),
-  trip:trip(),
-  account:text(),
-  name:text().notNull(),
-  budget:integer().notNull(),
-  invite:text().unique(),
-  expires:integer(),
-  preferences:text().notNull().default("{}"),
-}, t=>[uniqueIndex("account_trip").on(t.account,t.trip),index("trip_people").on(t.trip)])
+export const members = sqliteTable(
+  "members",
+  {
+    id: text().primaryKey(),
+    trip: trip(),
+    account: text(),
+    name: text().notNull(),
+    budget: integer().notNull(),
+    invite: text().unique(),
+    expires: integer(),
+    preferences: text().notNull().default("{}"),
+  },
+  (t) => [uniqueIndex("account_trip").on(t.account, t.trip), index("trip_people").on(t.trip)],
+)
 
-export const groups=sqliteTable("groups",{
-  id:text().primaryKey(),
-  trip:trip(),
-  name:text().notNull(),
-  parent:text().notNull(),
-},t=>[index("trip_groups").on(t.trip)])
+export const groups = sqliteTable(
+  "groups",
+  {
+    id: text().primaryKey(),
+    trip: trip(),
+    name: text().notNull(),
+    parent: text().notNull(),
+  },
+  (t) => [index("trip_groups").on(t.trip)],
+)
 
-export const entries=sqliteTable("entries",{
-  id:text().primaryKey(),
-  trip:trip(),
-  version:integer().notNull(),
-  data:text().notNull(),
-},t=>[index("trip_entries").on(t.trip)])
+export const entries = sqliteTable(
+  "entries",
+  {
+    id: text().primaryKey(),
+    trip: trip(),
+    version: integer().notNull(),
+    data: text().notNull(),
+  },
+  (t) => [index("trip_entries").on(t.trip)],
+)
