@@ -1,0 +1,265 @@
+import {z} from "zod"
+import {calculate, check, limit, minor, nextDate, repeats, splits} from "../lib/ledger.ts"
+import {categories, parties, personalLedger, today, type Entry, type Expense, type Group, type Person, type State, type Trip} from "../lib/model.ts"
+import {currencies, quote} from "../lib/rates.ts"
+
+const uuid=z.string().uuid()
+const entryId=z.string().max(60)
+const required=z.string().trim().min(1)
+const name=required.max(60)
+const display=required.max(30)
+const amount=required.max(26)
+const currency=z.string().refine(v=>currencies.includes(v),"Choose a supported currency.")
+const date=z.string().date()
+const members=z.array(uuid).min(1).max(limit)
+const map=z.record(uuid,z.string().max(26))
+const settings=z.object({name,start:date.or(z.literal("")),end:date.or(z.literal("")),currency})
+  .refine(d=>!d.end||!d.start||d.start<=d.end,"Check your trip dates.")
+const draftSchema=z.object({
+  title:required.max(90),note:z.string().trim().max(1000),category:z.enum(categories),
+  date,group:uuid.or(z.literal("")),currency,amount,rate:amount,source:z.enum(["Live","Manual"]),
+  refund:z.boolean(),people:members,paid:map,split:z.enum(splits),weights:map,
+  items:z.array(z.object({name:required.max(60),amount,people:members})).max(100),
+  repeat:z.enum(repeats),until:date.optional()
+})
+const budget=(v:unknown)=>minor(amount.parse(v),"SGD")
+type Member=Person & {budget:number,preferences:string}
+type Row={data:string,version:number,id:string}
+type Result={trip:string,id?:string,code?:string}
+const denied="This trip or entry is unavailable."
+const stale="This changed on another device. Refresh and try again."
+const decode=(r:Row):Entry=>({...JSON.parse(r.data),id:r.id,version:r.version})
+const now=()=>Date.now()
+
+async function membership(db:D1Database,account:string,trip:string){
+  const member=await db.prepare("SELECT id,name,budget,preferences FROM members WHERE account=? AND trip=?")
+    .bind(account,trip).first<Member>()
+  check(member,denied)
+  return member
+}
+async function entry(db:D1Database,trip:string,id:string,me:string){
+  const row=await db.prepare("SELECT id,data,version FROM entries WHERE id=? AND trip=?").bind(id,trip).first<Row>()
+  const e=row&&decode(row)
+  check(e && parties(e).includes(me),denied)
+  return e
+}
+async function update(db:D1Database,trip:string,e:Entry){
+  const {meta}=await db.prepare("UPDATE entries SET data=?,version=version+1 WHERE trip=? AND id=? AND version=?")
+    .bind(JSON.stringify(e),trip,e.id,e.version).run()
+  check(meta.changes,stale)
+}
+function insert(db:D1Database,trip:string,e:Entry){
+  return db.prepare("INSERT INTO entries(id,trip,data,version) VALUES (?,?,?,1)")
+    .bind(e.id,trip,JSON.stringify(e)).run()
+}
+
+// Materialize each due occurrence just once, even if two devices open the trip together.
+async function ledger(db:D1Database,trip:string):Promise<Entry[]>{
+  const query=db.prepare("SELECT id,version,data FROM entries WHERE trip=?").bind(trip)
+  const entries=(await query.all<Row>()).results.map(decode)
+  const existing=new Set(entries.map(e=>e.id))
+  const pending:D1PreparedStatement[]=[]
+  const day=today()
+  for(const e of entries){
+    if(e.kind!=="expense"||e.deleted||e.draft.repeat==="Never")continue
+    for(let i=1;i<=366;i++){
+      const date=nextDate(e.date,e.draft.repeat,i)
+      if(date>day||date>e.draft.until!)break
+      const id=e.id+"-"+i
+      if(existing.has(id))continue
+      const record:Expense={...e,id,date,receipt:undefined,version:1,draft:{...e.draft,date,repeat:"Never",until:undefined},
+        history:[{time:now(),by:e.author,action:"Repeated expense"}]}
+      pending.push(db.prepare("INSERT OR IGNORE INTO entries(id,trip,data,version) SELECT ?,?,?,1 FROM entries WHERE id=? AND trip=? AND version=?")
+        .bind(id,trip,JSON.stringify(record),e.id,trip,e.version))
+    }
+  }
+  if(!pending.length)return entries
+  for(let i=0;i<pending.length;i+=40)await db.batch(pending.slice(i,i+40))
+  return (await query.all<Row>()).results.map(decode)
+}
+
+export async function snapshot(db:D1Database,account:string,selected?:string){
+  const trips=(await db.prepare("SELECT t.* FROM trips t JOIN members m ON t.id=m.trip WHERE m.account=? ORDER BY m.rowid DESC")
+    .bind(account).all<Trip>()).results
+  const trip=selected?trips.find(t=>t.id===selected):trips[0]
+  if(!trip){check(!selected,denied);return {trips}}
+  const id=trip.id
+  const me=await membership(db,account,id)
+  const members=(await db.prepare("SELECT id,name FROM members WHERE trip=? AND account IS NOT NULL ORDER BY rowid").bind(id).all<Person>()).results
+  const invites=me.id===trip.owner?(await db.prepare("SELECT id,expires FROM members WHERE trip=? AND account IS NULL AND expires>?")
+    .bind(id,now()).all<{id:string,expires:number}>()).results:[]
+  const groups=(await db.prepare("SELECT id,name,parent FROM groups WHERE trip=? ORDER BY rowid").bind(id).all<Group>()).results
+  return {trips,trip,me:{...me,preferences:JSON.parse(me.preferences)},members,invites,groups,
+    ...personalLedger(await ledger(db,id),me.id)} satisfies State
+}
+
+export async function receiptKey(db:D1Database,account:string,trip:string,id:string){
+  const me=await membership(db,account,trip)
+  const e=await entry(db,trip,id,me.id)
+  check(e.kind==="expense"&&!e.deleted&&e.receipt,denied)
+  return e.receipt
+}
+
+export async function mutate(db:D1Database,account:string,input:unknown):Promise<Result>{
+  const data=z.record(z.unknown()).parse(input)
+  const action=required.parse(data.action)
+  const id=crypto.randomUUID()
+  if(action==="create"){
+    const {name,start,end,currency}=settings.parse(data)
+    const owner=crypto.randomUUID()
+    await db.batch([
+      db.prepare("INSERT INTO trips(id,owner,name,start,end,currency) VALUES (?,?,?,?,?,?)").bind(id,owner,name,start,end,currency),
+      db.prepare("INSERT INTO members(id,account,trip,name,budget) VALUES (?,?,?,?,?)")
+        .bind(owner,account,id,display.parse(data.display),budget(data.budget)),
+    ])
+    return {trip:id}
+  }
+  if(action==="join"){
+    const code=uuid.parse(data.code)
+    const invite=await db.prepare("SELECT trip FROM members WHERE invite=? AND expires>?").bind(code,now()).first<{trip:string}>()
+    check(invite,"This invite is invalid or expired.")
+    const {trip}=invite
+    const {meta}=await db.prepare(`UPDATE members SET account=?,name=?,budget=?,invite=NULL,expires=NULL
+      WHERE trip=? AND invite=? AND expires>? AND account IS NULL AND NOT EXISTS(SELECT 1 FROM members WHERE trip=? AND account=?)`)
+      .bind(account,display.parse(data.display),budget(data.budget),trip,code,now(),trip,account).run()
+    check(meta.changes,"Invite already used or you are already a member.")
+    return {trip}
+  }
+  const trip=uuid.parse(data.trip)
+  const me=await membership(db,account,trip)
+  const by=me.id
+  const isOwner=async()=>check(await db.prepare("SELECT 1 FROM trips WHERE id=? AND owner=?").bind(trip,by).first(),denied)
+  const people=async()=>(await db.prepare("SELECT id FROM members WHERE trip=? AND account IS NOT NULL")
+    .bind(trip).all<{id:string}>()).results.map(m=>m.id)
+  if(action==="invite"){
+    await isOwner()
+    const code=crypto.randomUUID()
+    const {meta}=await db.prepare(`INSERT INTO members(id,trip,name,budget,invite,expires)
+      SELECT ?,?,'',0,?,? WHERE (SELECT count(*) FROM members WHERE trip=? AND (account IS NOT NULL OR expires>?))<?`)
+      .bind(id,trip,code,now()+7*86400000,trip,now(),limit).run()
+    check(meta.changes,"Up to "+limit+" travellers including pending invites. Revoke a link to free a place.")
+    return {trip,id,code}
+  }
+  if(action==="revoke"){
+    await isOwner()
+    await db.prepare("DELETE FROM members WHERE trip=? AND id=? AND account IS NULL").bind(trip,uuid.parse(data.id)).run()
+    return {trip}
+  }
+  if(action==="settings"){
+    await isOwner()
+    const {name,start,end,currency}=settings.parse(data)
+    await db.prepare("UPDATE trips SET name=?,start=?,end=?,currency=? WHERE id=?").bind(name,start,end,currency,trip).run()
+    return {trip}
+  }
+  if(action==="budget"){
+    await db.prepare("UPDATE members SET budget=? WHERE id=?").bind(budget(data.budget),by).run()
+    return {trip}
+  }
+  if(action==="preferences"){
+    const prefs=z.object({people:members,split:z.enum(["Equal","Shares","Percent"]),weights:map}).parse(data)
+    const ids=await people()
+    check(prefs.people.every(p=>ids.includes(p)),denied)
+    await db.prepare("UPDATE members SET preferences=? WHERE id=?").bind(JSON.stringify(prefs),by).run()
+    return {trip}
+  }
+  if(action==="group"){
+    const parent=uuid.or(z.literal("")).parse(data.parent)
+    if(parent)check(await db.prepare("SELECT id FROM groups WHERE id=? AND trip=? AND parent=''").bind(parent,trip).first(),"Select a stop.")
+    await db.prepare("INSERT INTO groups(id,trip,parent,name) VALUES(?,?,?,?)").bind(id,trip,parent,name.parse(data.name)).run()
+    return {trip,id}
+  }
+  const time=now()
+  const old=data.id!==undefined?await entry(db,trip,entryId.parse(data.id),by):null
+  if(old && action!=="comment")check(old.version===data.version,stale)
+  if(action==="expense"){
+    if(old)check(old.kind==="expense" && old.author===by && !old.deleted,denied)
+    const d=draftSchema.parse(data.draft)
+    if(d.group)check(await db.prepare("SELECT id FROM groups WHERE id=? AND trip=?").bind(d.group,trip).first(),"Select a valid stop or outing.")
+    if(d.repeat!=="Never"){
+      check(d.until && d.until>=d.date && d.until<nextDate(d.date,d.repeat,367),"Choose an end date within 366 repeats.")
+      check(!old || old.draft.repeat===d.repeat && old.date===d.date,"Stop the old series and create a new one to reschedule.")
+    }
+    let rateDate:string|undefined
+    if(d.source==="Live" && d.currency!=="SGD"){
+      if(old && old.draft.source==="Live" && d.currency===old.draft.currency && d.rate===old.draft.rate)
+        rateDate=old.draft.rateDate
+      else{
+        const live=await quote(d.currency)
+        check(live.rate===d.rate,"The quote changed. Refresh it or use a manual rate.")
+        rateDate=live.date
+      }
+    }
+    const record:Expense={id:old?.id??id,version:old?.version??1,kind:"expense",date:d.date,author:by,
+      draft:{...d,rateDate},...calculate(d),receipt:old?.receipt,
+      history:[...old?.history??[],{time,by,action:old?"Edited expense":"Added expense"}]}
+    const ids=await people(), involved=parties(record)
+    check(involved.includes(by) && involved.every(p=>ids.includes(p)),"Include yourself as a payer or participant and use only trip members.")
+    check(!old || parties(old).join()===involved.join(),"To change who can see a bill, delete it and add a new one.")
+    if(old)await update(db,trip,record)
+    else await insert(db,trip,record)
+    return {trip,id:record.id}
+  }
+  if(action==="payment" || action==="request"){
+    const other=uuid.parse(data.to)
+    const total=budget(data.amount)
+    check(total>0 && total<=9999999999 && by!==other && (await people()).includes(other),"Check the traveller and amount.")
+    const sent=action==="payment"
+    await insert(db,trip,{id,version:1,kind:"payment",author:by,date:today(),total,
+      from:sent?by:other,to:sent?other:by,status:sent?"pending":"requested",
+      history:[{time,by,action:sent?"Reported payment":"Requested payment"}]})
+    return {trip,id}
+  }
+  check(old,denied)
+  let label:string
+  if(action==="comment"){
+    check(!old.deleted,denied)
+    old.history.push({time,by,action:"Commented",text:required.max(500).parse(data.text)})
+    check(old.history.length<=500,"This discussion is full.")
+    await update(db,trip,old)
+    return {trip}
+  }
+  if(old.kind==="expense"){
+    check(old.author===by,denied)
+    if(action==="stop" && !old.deleted && old.draft.repeat!=="Never"){
+      old.draft.repeat="Never"
+      label="Stopped repeats"
+    }else{
+      check(action==="delete"&&!old.deleted||action==="restore"&&old.deleted,denied)
+      old.deleted=action==="delete"
+      label=old.deleted?"Deleted expense":"Restored expense"
+    }
+  }else if(action==="confirm"&&old.to===by&&old.status==="pending"){
+    old.status="confirmed"
+    label="Confirmed payment"
+  }else if(action==="sent"&&old.from===by&&old.status==="requested"){
+    old.status="pending"
+    label="Reported payment"
+  }else{
+    check(action==="cancel" && (old.status==="pending"||old.status==="requested"),denied)
+    old.status="cancelled"
+    label="Cancelled payment"
+  }
+  old.history.push({time,by,action:label})
+  await update(db,trip,old)
+  return {trip}
+}
+
+export async function attachReceipt(db:D1Database,bucket:R2Bucket,account:string,trip:string,id:string,version:number,bytes:ArrayBuffer){
+  const me=await membership(db,account,trip)
+  const e=await entry(db,trip,id,me.id)
+  check(e.kind==="expense" && !e.deleted && e.author===me.id && !e.receipt,denied)
+  check(e.version===version,stale)
+  const start=new Uint8Array(bytes,0,Math.min(12,bytes.byteLength))
+  const matches=(...values:number[])=>values.every((v,i)=>start[i]===v)
+  const mime=matches(137,80,78,71,13,10,26,10)?"image/png":matches(255,216,255)?"image/jpeg":
+    matches(82,73,70,70) && String.fromCharCode(...start.slice(8))==="WEBP"?"image/webp":null
+  check(mime && bytes.byteLength<=5*1024*1024,"Use a PNG, JPEG or WebP image up to 5 MB.")
+  const key=crypto.randomUUID()
+  await bucket.put(key,bytes,{httpMetadata:{contentType:mime}})
+  e.receipt=key
+  e.history.push({time:now(),by:me.id,action:"Attached receipt"})
+  try{await update(db,trip,e)}catch(error){
+    await bucket.delete(key)
+    throw error
+  }
+}

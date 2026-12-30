@@ -2,7 +2,7 @@ import {DatabaseSync} from "node:sqlite"
 import {readFileSync,readdirSync} from "node:fs"
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {snapshot, mutate, receiptKey} from "../db/service.ts"
+import {snapshot, mutate, receiptKey, attachReceipt} from "../db/service.ts"
 import {quote} from "../lib/rates.ts"
 
 function database(){
@@ -138,4 +138,22 @@ test("exchange quotes validate provider, pair and rate; outages never silently d
   for(const bad of [{base:"USD"},{quote:"USD"},{rate:0},{date:"1999-01-01"},{rate:"NaN"}])
     await assert.rejects(quote("EUR",source({...good,...bad})))
   await assert.rejects(quote("EUR",async()=>new Response("",{status:503})))
+})
+
+test("receipt uploads are authorized before storage, versioned and hidden from unrelated members",async()=>{
+  const {db,trip,post}=await setup()
+  const {id}=await post()
+  const uploads=new Map()
+  const bucket={async put(key,bytes){uploads.set(key,bytes)},async delete(key){uploads.delete(key)}}
+  const file=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13]).buffer
+  const upload=(who,bytes=file)=>attachReceipt(db,bucket,who,trip,id,1,bytes)
+  await assert.rejects(upload("other"))
+  await assert.rejects(upload("second"))
+  await assert.rejects(upload("owner",new TextEncoder().encode("<svg/>").buffer))
+  assert.equal(uploads.size,0)
+  await upload("owner")
+  assert.equal(uploads.has(await receiptKey(db,"second",trip,id)),true)
+  await assert.rejects(receiptKey(db,"other",trip,id))
+  await assert.rejects(upload("owner"))
+  assert.equal(uploads.size,1)
 })
