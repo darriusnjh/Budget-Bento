@@ -83,3 +83,12 @@ test("recurrence uses the original calendar day even across short months",()=>{
   assert.equal(nextDate("2028-02-29","Yearly",1),"2029-02-28")
   assert.equal(nextDate("2026-12-25","Fortnightly",1),"2027-01-08")
 })
+
+test("adjustments may be discounts but cannot turn a share negative",()=>{
+  assert.deepEqual(bill({split:"Adjust",weights:{a:"-2"}}).shares,{a:200,b:400,c:400})
+  assert.throws(()=>bill({split:"Adjust",weights:{b:"-20"}}))
+})
+test("full-size groups produce a balanced plan",()=>{
+  const net=Object.fromEntries(Array.from({length:16},(_,i)=>["p"+i,i%2?-100:100]))
+  assert.equal(settle(net).length,8)
+})

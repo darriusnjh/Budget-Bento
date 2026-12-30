@@ -133,7 +133,7 @@ test("stop and outing IDs are scoped to a trip and personal expense amounts stay
 })
 test("exchange quotes validate provider, pair and rate; outages never silently default to parity",async()=>{
   const good={base:"EUR",quote:"SGD",date:new Date().toISOString().slice(0,10),rate:1.5091}
-  const source=data=>async url=>{assert.match(url,/EUR\/SGD/i);return Response.json(data)}
+  const source=data=>async (url,options)=>{assert.equal(options.redirect,"manual");assert.match(url,/EUR\/SGD/i);return Response.json(data)}
   assert.deepEqual(await quote("EUR",source(good)),{rate:"1.5091",date:good.date})
   for(const bad of [{base:"USD"},{quote:"USD"},{rate:0},{date:"1999-01-01"},{rate:"NaN"}])
     await assert.rejects(quote("EUR",source({...good,...bad})))
@@ -156,4 +156,34 @@ test("receipt uploads are authorized before storage, versioned and hidden from u
   await assert.rejects(receiptKey(db,"other",trip,id))
   await assert.rejects(upload("owner"))
   assert.equal(uploads.size,1)
+})
+
+test("retries never double-count a purchase and the trip picker reports private totals",async()=>{
+  const {db,trip,a,send,view,draft}=await setup()
+  const requestId=crypto.randomUUID()
+  const first=await send("owner","expense",{draft,requestId})
+  const again=await send("owner","expense",{draft,requestId})
+  assert.equal(again.id,first.id)
+  await assert.rejects(send("second","expense",{draft,requestId}))
+  await assert.rejects(send("owner","expense",{draft:{...draft,title:"Different bill"},requestId}))
+  assert.equal((await view("second")).spent,1500)
+  await send("owner","expense",{draft:{...draft,people:[a]}})
+  await mutate(db,"owner",{action:"create",...settings,name:"Second trip",display:"Alex",budget:"200"})
+  const mine=(await snapshot(db,"owner")).trips
+  assert.equal(mine.length,2)
+  assert.equal(mine.find(t=>t.id===trip).spent,4500)
+  assert.equal(mine.find(t=>t.id===trip).budget,50000)
+  assert.equal((await view("second")).trips[0].spent,1500)
+  assert.equal((await view("other")).trips[0].spent,0)
+})
+test("requests can be marked sent only by the debtor, then confirmed by the creditor",async()=>{
+  const {post,send,view,b}=await setup()
+  await post()
+  const {id}=await send("owner","request",{to:b,amount:"15"})
+  await assert.rejects(send("owner","sent",{id,version:1}))
+  await send("second","sent",{id,version:1})
+  assert.equal((await view("owner")).net,1500)
+  await send("owner","confirm",{id,version:2})
+  assert.equal((await view("owner")).net,0)
+  assert.equal((await view("second")).net,0)
 })
