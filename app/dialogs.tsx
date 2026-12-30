@@ -1,6 +1,6 @@
 "use client"
 import { useState, type FormEvent } from "react"
-import { Check, Compass, Copy, Link2, Plus, Send, UserPlus } from "lucide-react"
+import { Check, Compass, Copy, Link2, Plus, Send, Trash2, UserPlus } from "lucide-react"
 import type { Entry } from "@/lib/model"
 import { useBannerPicker } from "./banner"
 import ProfileForm from "./profile"
@@ -15,6 +15,7 @@ import {
   shortDate,
   useApp,
   type Dialog,
+  type Command,
 } from "./ui"
 import ExpenseForm from "./expense"
 
@@ -36,6 +37,24 @@ function BudgetInput({ value = 0, label = "My budget in SGD" }: { value?: number
     </label>
   )
 }
+function DeleteLink({
+  title,
+  id,
+  disabled,
+}: {
+  title: "Delete trip" | "Delete stop" | "Delete outing" | "Delete expedition"
+  id: string
+  disabled: boolean
+}) {
+  const { open } = useApp()
+  return (
+    <button type="button" className="text red" disabled={disabled} onClick={() => open(title, { id })}>
+      <Trash2 size={16} aria-hidden />
+      {title}
+    </button>
+  )
+}
+
 export function TripForm({
   mode,
   code,
@@ -43,7 +62,7 @@ export function TripForm({
   mode: "New trip" | "Join trip" | "Trip settings"
   code?: string
 }) {
-  const { display, s, save, busy, tab, expedition } = useApp()
+  const { display, s, overview, save, busy, tab, expedition } = useApp()
   const editing = mode === "Trip settings",
     joining = mode === "Join trip",
     trip = editing ? s.trip : undefined
@@ -112,12 +131,12 @@ export function TripForm({
             />
           </label>
           <BudgetInput />
-          {s?.expeditions.length > 0 && (
+          {overview.expeditions.length > 0 && (
             <label>
               My expedition
               <select name="expedition" defaultValue={tab === "Expeditions" ? expedition?.id : ""}>
                 <option value="">No expedition</option>
-                {s.expeditions.map((e) => (
+                {overview.expeditions.map((e) => (
                   <option key={e.id} value={e.id}>
                     {e.name}
                   </option>
@@ -130,41 +149,25 @@ export function TripForm({
       <button className="primary" disabled={banner.disabled}>
         {editing ? "Save changes" : joining ? "Join trip" : "Create trip"}
       </button>
+      {trip && trip.owner === s.me.id && (
+        <DeleteLink title="Delete trip" id={trip.id} disabled={banner.disabled} />
+      )}
     </form>
   )
 }
 function ExpeditionForm({ dialog }: { dialog: Dialog }) {
-  const { s, save, busy, open, close } = useApp()
-  const current = s.expeditions.find((e) => e.id === dialog.id)
+  const { s, overview, save, busy } = useApp()
+  const current = overview.expeditions.find((e) => e.id === dialog.id)
   const banner = useBannerPicker("Expedition", current, busy)
   if (dialog.title !== "New expedition" && !current) return <p>This expedition is no longer available.</p>
-  if (dialog.title === "Remove expedition" && current)
-    return (
-      <div className="form">
-        <p>
-          Remove <b>{current.name}</b> and its overall budget? All trips, individual budgets, expenses and
-          balances will stay as they are.
-        </p>
-        <div className="actions">
-          <button
-            className="primary danger"
-            disabled={busy}
-            onClick={() => save({ action: "removeExpedition", id: current.id, version: current.version })}
-          >
-            Remove expedition
-          </button>
-          <button className="outline" onClick={close} disabled={busy}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    )
   function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault()
     if (banner.disabled) return
     const form = new FormData(ev.currentTarget)
     const trips = form.getAll("trips")
-    const moves = s.trips.filter((t) => trips.includes(t.id) && t.expedition && t.expedition !== current?.id)
+    const moves = overview.trips.filter(
+      (t) => trips.includes(t.id) && t.expedition && t.expedition !== current?.id,
+    )
     save({
       action: "expedition",
       ...banner.fields,
@@ -190,41 +193,37 @@ function ExpeditionForm({ dialog }: { dialog: Dialog }) {
       </label>
       <BudgetInput value={current?.budget} label="Overall budget in SGD" />
       {banner.picker}
-      <fieldset className="tripChoices">
-        <legend>Trips to include</legend>
-        {s.trips.map((t) => {
-          const other = t.expedition !== current?.id && s.expeditions.find((e) => e.id === t.expedition)
-          return (
-            <label className="check" key={t.id}>
-              <input
-                type="checkbox"
-                name="trips"
-                value={t.id}
-                defaultChecked={current ? t.expedition === current.id : !t.expedition && t.id === s.trip.id}
-              />
-              <TripThumb trip={t} />
-              <span>
-                {t.name}
-                <small>{other ? "Move from " + other.name : money(t.spent) + " spent"}</small>
-              </span>
-            </label>
-          )
-        })}
-      </fieldset>
+      {overview.trips.length > 0 && (
+        <fieldset className="tripChoices">
+          <legend>Trips to include</legend>
+          {overview.trips.map((t) => {
+            const other =
+              t.expedition !== current?.id && overview.expeditions.find((e) => e.id === t.expedition)
+            return (
+              <label className="check" key={t.id}>
+                <input
+                  type="checkbox"
+                  name="trips"
+                  value={t.id}
+                  defaultChecked={
+                    current ? t.expedition === current.id : !t.expedition && t.id === s?.trip.id
+                  }
+                />
+                <TripThumb trip={t} />
+                <span>
+                  {t.name}
+                  <small>{other ? "Move from " + other.name : money(t.spent) + " spent"}</small>
+                </span>
+              </label>
+            )
+          })}
+        </fieldset>
+      )}
       <small>Only you can see this grouping. Each trip can be in one of your expeditions.</small>
       <button className="primary" disabled={banner.disabled}>
         {current ? "Save changes" : "Create expedition"}
       </button>
-      {current && (
-        <button
-          type="button"
-          className="text"
-          disabled={banner.disabled}
-          onClick={() => open("Remove expedition", { id: current.id })}
-        >
-          Remove expedition
-        </button>
-      )}
+      {current && <DeleteLink title="Delete expedition" id={current.id} disabled={banner.disabled} />}
     </form>
   )
 }
@@ -296,6 +295,9 @@ function GroupForm({ dialog }: { dialog: Dialog }) {
       <button className="primary" disabled={busy || (scope === "some" && selected.length < 2)}>
         {group ? "Save changes" : dialog.title}
       </button>
+      {group?.creator === me && (
+        <DeleteLink title={parent ? "Delete outing" : "Delete stop"} id={group.id} disabled={busy} />
+      )}
     </form>
   )
 }
@@ -554,8 +556,36 @@ function Details({ e }: { e: Entry }) {
   )
 }
 
+export function DeletedTripsLink() {
+  const { overview, open } = useApp()
+  return overview.deletedTrips.length ? (
+    <button className="outline" onClick={() => open("Deleted trips")}>
+      <Trash2 size={16} aria-hidden />
+      Deleted trips
+    </button>
+  ) : null
+}
+
 export function DialogBody({ dialog: d }: { dialog: Dialog }) {
-  const { s, busy, open, save, selectTrip, go } = useApp()
+  const { s, overview, busy, open, close, save, selectTrip, go } = useApp()
+  function confirmDelete(name: string, warning: string, command: Command) {
+    return (
+      <div className="form">
+        <p>
+          Delete <b>{name}</b>?
+        </p>
+        <p>{warning}</p>
+        <div className="actions">
+          <button className="outline" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+          <button className="primary danger" disabled={busy} onClick={() => save(command)}>
+            {d.title}
+          </button>
+        </div>
+      </div>
+    )
+  }
   const e = s?.entries.find((e) => e.id === d.id)
   switch (d.title) {
     case "New trip":
@@ -564,8 +594,64 @@ export function DialogBody({ dialog: d }: { dialog: Dialog }) {
       return <TripForm mode={d.title} code={d.code} />
     case "New expedition":
     case "Edit expedition":
-    case "Remove expedition":
       return <ExpeditionForm dialog={d} />
+    case "Delete expedition": {
+      const current = overview.expeditions.find((e) => e.id === d.id)
+      if (!current) return <p>This expedition is no longer available.</p>
+      return confirmDelete(
+        current.name,
+        "This permanently removes the expedition, its banner and its overall budget. Your trips, individual budgets and expenses stay as they are.",
+        { action: "removeExpedition", id: current.id, version: current.version },
+      )
+    }
+    case "Delete trip": {
+      if (!s || s.trip.id !== d.id || s.trip.owner !== s.me.id)
+        return <p>This trip is no longer available.</p>
+      return confirmDelete(
+        s.trip.name,
+        "Everyone will lose access to the trip, expenses and balances. Its spending will no longer count toward expeditions. Only you can restore it from Deleted trips. Unused invitations will be cancelled.",
+        { action: "deleteTrip", version: s.trip.version },
+      )
+    }
+    case "Delete stop":
+    case "Delete outing": {
+      const group = s?.groups.find((g) => g.id === d.id && g.creator === s.me.id)
+      if (!group) return <p>This item is no longer available.</p>
+      return confirmDelete(
+        group.name,
+        (group.parent
+          ? "This permanently deletes the outing. "
+          : "This permanently deletes the stop and all its outings, including those created by others. ") +
+          "Expenses move to Trip essentials. Only their participants can see them. Balances stay the same.",
+        { action: "deleteGroup", id: group.id, version: group.version },
+      )
+    }
+    case "Deleted trips":
+      return (
+        <div className="form">
+          <p>Restoring a trip gives its travellers access again. Cancelled invitations stay inactive.</p>
+          <div>
+            {overview.deletedTrips.map((t) => (
+              <div className="personRow" key={t.id}>
+                <span>
+                  <b>{t.name}</b>
+                  <small>
+                    Deleted {new Date(t.deletedAt).toLocaleDateString("en-GB", { dateStyle: "medium" })}
+                  </small>
+                </span>
+                <button
+                  className="outline"
+                  disabled={busy}
+                  aria-label={"Restore " + t.name}
+                  onClick={() => save({ action: "restoreTrip", id: t.id, version: t.version })}
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )
     case "Switch trip":
       return (
         <div className="form">
@@ -595,6 +681,7 @@ export function DialogBody({ dialog: d }: { dialog: Dialog }) {
               Join trip
             </button>
           </div>
+          <DeletedTripsLink />
         </div>
       )
     case "My budget":

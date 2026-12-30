@@ -17,9 +17,18 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 
 After creating or joining a trip, choose **Expeditions** in the sidebar, under **More** on a phone, or in **Switch trip**. Select **New expedition**, give it a name, set an optional overall SGD budget and tick the trips to include. You can also choose an expedition when creating or joining another trip.
 
-- The expedition is private to your account. Your friends can group the same trip differently. Each trip belongs to at most one of your expeditions. Use **Edit expedition** to rename it, change the budget, choose a banner, move trips or uncheck them. Removing an expedition keeps the trips, their budgets and all bills.
+- The expedition is private to your account. Your friends can group the same trip differently. Each trip belongs to at most one of your expeditions. Use **Edit expedition** to rename it, change the budget, choose a banner, move trips or uncheck them.
 - The overall budget is independent of the individual trip budgets. Only your shares of expenses count against it, including amounts a friend paid for you. Refunds reduce spending. Payments and settlement plans stay with the trip.
 - The breakdown shows your dates, spending, budget and amount left or over for each trip. Select a trip to open it. The compass beside the expedition name above the trip title takes you back.
+
+## Delete and restore
+
+Each **Delete** action asks for confirmation and names the item.
+
+- **Edit expedition → Delete expedition** permanently removes your private grouping, its overall budget and banner. It keeps the trips, their individual budgets and every bill.
+- **Trip settings → Delete trip** is for the organiser. It hides the trip for everyone, excludes its spending from expedition totals, pauses recurring expenses and cancels unused invitations. Expenses, balances, payments, files and membership are retained for recovery.
+- **Switch trip → Deleted trips → Restore** gives the organiser a way to reopen the trip for everyone. When there are no active trips, **Deleted trips** and your existing expeditions appear on the signed-in welcome screen. Due recurring expenses catch up on restore. Send new links to people who had not joined yet.
+- In **Itinerary**, expand a stop or outing you created, choose **Edit** and then **Delete stop** or **Delete outing**. A stop deletion permanently removes every outing beneath it, including outings created by others. Expenses move to **Trip essentials** with the same participants, shares and balances. Deleting one outing leaves its stop and siblings in place.
 
 ## Sharing and appearance
 
@@ -59,10 +68,11 @@ node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_smiling_reavers.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_free_mariko_yashida.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_lethal_mephistopheles.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0004_nervous_hellcat.sql
 npm run dev
 ```
 
-The four migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
+The five migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
 
 ## Tests and deployment
 

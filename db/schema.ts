@@ -6,6 +6,8 @@ export const trips = sqliteTable("trips", {
   name: text().notNull(),
   start: text().notNull(),
   end: text().notNull(),
+  deletedAt: integer(),
+  version: integer().notNull().default(1),
   currency: text().notNull(),
   banner: text(),
 })

@@ -254,8 +254,35 @@ try {
   assert.equal((await bucket.list()).objects.length, before)
   assert.equal((await json("bob")).trips[0].expedition, null)
   assert.equal((await json("bob")).spent, 1645)
+  const deleteStop = { action: "deleteGroup", trip, id: stop.id, version: 2 }
+  assert.equal((await call("bob", "/api", deleteStop)).status, 400)
+  await json("anne", deleteStop)
+  assert.deepEqual((await json("anne")).groups, [])
+  assert.equal((await json("bob")).spent, 1645)
+  assert.equal((await upload("anne", { expectedBanner: "coast" })).status, 200)
+  assert.equal((await call("anne", avatar, picture, jpeg)).status, 200)
+  const active = (await json("anne")).trip
+  const tripPhoto = "/api?trip=" + trip + "&banner=" + active.banner
+  const removeTrip = { action: "deleteTrip", trip, version: active.version }
+  assert.equal((await call("bob", "/api", removeTrip)).status, 400)
+  await json("anne", removeTrip)
+  const trash = await json("anne")
+  assert.equal(trash.deletedTrips[0].id, trip)
+  assert.equal(trash.trips.length, 0)
+  assert.deepEqual((await json("bob")).deletedTrips, [])
+  for (const link of [url, tripPhoto, tripPhoto + "&source=1", sharedAvatar]) {
+    assert.equal((await call("anne", link)).status, 400)
+    assert.equal((await call("bob", link)).status, 400)
+  }
+  assert.equal((await call("anne", avatar)).status, 200)
+  const restore = { action: "restoreTrip", id: trip, version: trash.deletedTrips[0].version }
+  assert.equal((await call("bob", "/api", restore)).status, 400)
+  await json("anne", restore)
+  assert.equal((await json("bob")).spent, 1645)
+  for (const link of [url, tripPhoto, sharedAvatar]) assert.equal((await call("bob", link)).status, 200)
+  assert.equal((await call("cara", url)).status, 400)
   console.log(
-    "Worker checks passed: private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
+    "Worker checks passed: itinerary deletion, trip recovery, private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

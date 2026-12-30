@@ -511,3 +511,194 @@ test("expedition banners are private, allowlisted and independent of shared trip
   await send("second", "expedition", { ...data, id, version: 2, banner: null })
   assert.equal((await mine()).banner, null)
 })
+
+test("deleting an outing preserves its bills, private access, repayment plan and parent stop", async () => {
+  const { send, view, post, a, b } = await setup()
+  const parent = (await send("owner", "group", { name: "Old town", parent: "" })).id
+  const { id } = await send("second", "group", { name: "Dinner", parent, audience: [b] })
+  const bill = await post({ group: id, paid: { [b]: "20" } }, "second")
+  const before = await view("second")
+  await assert.rejects(send("owner", "deleteGroup", { id, version: 1 }))
+  await assert.rejects(send("second", "deleteGroup", { id, version: 2 }))
+  await assert.rejects(send("other", "deleteGroup", { id, version: 1 }))
+  await send("second", "deleteGroup", { id, version: 1 })
+  const after = await view("second")
+  assert.deepEqual(
+    after.groups.map((g) => g.id),
+    [parent],
+  )
+  assert.equal(after.entries[0].draft.group, "")
+  assert.equal(after.entries[0].id, bill.id)
+  assert.equal(after.spent, before.spent)
+  assert.deepEqual(after.plan, before.plan)
+  assert.equal((await view("owner")).entries[0].draft.group, "")
+  assert.deepEqual((await view("other")).entries, [])
+  await assert.rejects(post({ group: id, people: [a] }))
+  await assert.rejects(send("second", "deleteGroup", { id, version: 1 }))
+})
+
+test("deleting a stop clears nested outings and their references without touching sibling stops or bills", async () => {
+  const { db, trip, send, view, post, a, b } = await setup()
+  const stop = await send("owner", "group", { name: "Beach", parent: "" })
+  const other = await send("owner", "group", { name: "City", parent: "" })
+  const outing = await send("second", "group", { name: "Sunrise", parent: stop.id, audience: [b] })
+  const meal = await post({ group: outing.id, paid: { [b]: "20" } }, "second")
+  const hotel = await post({ group: stop.id, people: [a] })
+  await post({ group: other.id })
+  await send("owner", "delete", { id: hotel.id, version: 1 })
+  await assert.rejects(send("second", "deleteGroup", { id: stop.id, version: 1 }))
+  await send("owner", "group", { id: stop.id, name: "Coast", parent: "", audience: null, version: 1 })
+  await assert.rejects(send("owner", "deleteGroup", { id: stop.id, version: 1 }))
+  assert.equal((await view("second")).groups.length, 3)
+  await send("owner", "deleteGroup", { id: stop.id, version: 2 })
+  assert.deepEqual(
+    (await view("second")).groups.map((g) => g.id),
+    [other.id],
+  )
+  assert.equal((await view("second")).entries.find((e) => e.id === meal.id).draft.group, "")
+  const snapshot = await view("owner")
+  const deleted = snapshot.entries.find((e) => e.id === hotel.id)
+  await send("owner", "restore", { id: hotel.id, version: deleted.version })
+  const active = await view("owner")
+  assert.equal(active.spent, 6000)
+  assert.equal(active.entries.filter((e) => e.draft.group === "").length, 2)
+  assert.equal(active.entries.filter((e) => e.draft.group === other.id).length, 1)
+  const raw = (await db.prepare("SELECT data FROM entries WHERE trip=?").bind(trip).all()).results
+  assert.ok(raw.every((row) => !row.data.includes(stop.id) && !row.data.includes(outing.id)))
+  await assert.rejects(send("owner", "group", { name: "More", parent: stop.id }))
+})
+
+test("only the organiser can delete or restore a trip, including the last one, with confirmed balances intact", async () => {
+  const { db, trip, send, post, view, a } = await setup()
+  await post()
+  const paid = await send("second", "payment", { to: a, amount: "15" })
+  await send("owner", "confirm", { id: paid.id, version: 1 })
+  const { code } = await send("owner", "invite")
+  const exp = await send("owner", "expedition", { name: "Study abroad", budget: "700", trips: [trip] })
+  const owner = await view("owner")
+  assert.equal(owner.trip.version, 1)
+  await assert.rejects(send("other", "deleteTrip", { version: 1 }))
+  await assert.rejects(send("owner", "deleteTrip", { version: 2 }))
+  await assert.rejects(send("owner", "deleteTrip", { version: 1, expectedMember: crypto.randomUUID() }))
+  const result = await send("owner", "deleteTrip", { version: 1 })
+  assert.equal(result.trip, "")
+  const empty = await snapshot(db, "owner")
+  assert.deepEqual(empty.trips, [])
+  assert.equal(empty.expeditions[0].spent, 0)
+  assert.equal(empty.deletedTrips[0].id, trip)
+  assert.equal(empty.deletedTrips[0].name, "Spain")
+  assert.equal(empty.deletedTrips[0].version, 2)
+  assert.equal(empty.entries, undefined)
+  const peer = await snapshot(db, "second")
+  assert.deepEqual(peer.deletedTrips, [])
+  assert.doesNotMatch(JSON.stringify(peer), /Spain|Hidden lunch|Quiet table/)
+  assert.deepEqual((await view("other")).trips, [])
+  await assert.rejects(send("owner", "invite"))
+  await assert.rejects(send("owner", "settings", { ...settings, name: "Renamed" }))
+  await assert.rejects(send("owner", "budget", { budget: "1" }))
+  await assert.rejects(post())
+  await assert.rejects(
+    send("owner", "expedition", { id: exp.id, name: "Stale", budget: "1", trips: [trip], version: 1 }),
+  )
+  await assert.rejects(send("new", "join", { display: "New", budget: "20", code }))
+  await assert.rejects(mutate(db, "second", { action: "restoreTrip", id: trip, version: 2 }))
+  await assert.rejects(mutate(db, "owner", { action: "restoreTrip", id: trip, version: 1 }))
+  const restored = await mutate(db, "owner", { action: "restoreTrip", id: trip, version: 2 })
+  assert.equal(restored.trip, trip)
+  const back = await view("owner")
+  assert.equal(back.trip.version, 3)
+  assert.equal(back.me.budget, 50000)
+  assert.equal(back.spent, 1500)
+  assert.equal(back.net, 0)
+  assert.equal(back.entries.length, 2)
+  assert.equal(back.expeditions[0].spent, 1500)
+  assert.equal(back.invites.length, 0)
+  assert.deepEqual(back.deletedTrips, [])
+  await assert.rejects(send("new", "join", { display: "New", budget: "20", code }))
+  await assert.rejects(send("owner", "deleteTrip", { version: 1 }))
+})
+
+test("deleting one trip falls back to another and protects each traveller’s expedition assignments", async () => {
+  const { db, trip, send, view, post } = await setup()
+  await post()
+  const first = await send("second", "expedition", { name: "My list", trips: [trip], budget: "1000" })
+  const alt = await send("second", "create", { ...settings, name: "Greece", display: "Bo", budget: "300" })
+  await send("owner", "deleteTrip", { version: 1 })
+  const hidden = await view("second")
+  assert.equal(hidden.trip.id, alt.trip)
+  assert.equal(hidden.trips.length, 1)
+  assert.equal(hidden.expeditions[0].spent, 0)
+  assert.deepEqual(hidden.entries, [])
+  assert.equal(hidden.expeditions[0].version, 2)
+  await assert.rejects(
+    send("second", "expedition", { trip: alt.trip, name: "Other", budget: "200", trips: [trip] }),
+  )
+  await send("second", "expedition", {
+    trip: alt.trip,
+    id: first.id,
+    version: 2,
+    name: "Revised",
+    budget: "900",
+    trips: [alt.trip],
+  })
+  await mutate(db, "owner", { action: "restoreTrip", id: trip, version: 2 })
+  const back = await view("second")
+  assert.equal(back.expeditions[0].spent, 1500)
+  assert.ok(back.trips.every((t) => t.expedition === first.id))
+  assert.equal(back.expeditions[0].budget, 90000)
+  await send("owner", "deleteTrip", { version: 3 })
+  await mutate(db, "second", {
+    action: "removeExpedition",
+    trip: alt.trip,
+    id: first.id,
+    version: (await snapshot(db, "second")).expeditions[0].version,
+  })
+  await mutate(db, "owner", { action: "restoreTrip", id: trip, version: 4 })
+  assert.equal((await view("second")).trip.expedition, null)
+})
+
+test("a traveller can delete a private expedition after their last trip goes into Deleted trips", async () => {
+  const { db, trip, send, view } = await setup()
+  const group = await send("second", "expedition", { trips: [trip], name: "Private plans", budget: "600" })
+  await send("owner", "deleteTrip", { version: 1 })
+  const exp = (await snapshot(db, "second")).expeditions[0]
+  assert.equal(exp.id, group.id)
+  const remove = { action: "removeExpedition", id: group.id, version: exp.version }
+  await assert.rejects(mutate(db, "owner", remove))
+  await mutate(db, "second", remove)
+  assert.deepEqual((await snapshot(db, "second")).expeditions, [])
+  await mutate(db, "owner", { action: "restoreTrip", id: trip, version: 2 })
+  assert.equal((await view("second")).trip.expedition, null)
+})
+
+test("recurring bills pause while a trip is deleted and catch up once after restoration", async () => {
+  const { db, trip, send, post, view } = await setup()
+  const stop = await send("owner", "group", { name: "Night train", parent: "" })
+  await post({ date: "2024-01-31", repeat: "Monthly", until: "2024-03-31", group: stop.id })
+  await send("owner", "deleteGroup", { id: stop.id, version: 1 })
+  await send("owner", "deleteTrip", { version: 1 })
+  assert.deepEqual((await view("second")).trips, [])
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM entries").first()).n, 1)
+  await mutate(db, "owner", { action: "restoreTrip", id: trip, version: 2 })
+  const back = await view("second")
+  assert.equal(back.spent, 4500)
+  assert.equal(back.net, -4500)
+  assert.ok(back.entries.every((e) => e.draft.group === ""))
+  assert.equal((await view("owner")).entries.length, 3)
+})
+
+test("a bill cannot be filed in a stop or trip deleted while its quote is loading", async (t) => {
+  const { send, post, db } = await setup()
+  const stop = await send("owner", "group", { name: "Harbour", parent: "" })
+  const quote = { base: "EUR", quote: "SGD", rate: 1.5, date: new Date().toISOString().slice(0, 10) }
+  let calls = 0
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) await send("owner", "deleteGroup", { id: stop.id, version: 1 })
+    else await send("owner", "deleteTrip", { version: 1 })
+    return Response.json(quote)
+  })
+  await assert.rejects(post({ group: stop.id, source: "Live" }))
+  await assert.rejects(post({ source: "Live" }))
+  assert.equal(calls, 2)
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM entries").first()).n, 0)
+})

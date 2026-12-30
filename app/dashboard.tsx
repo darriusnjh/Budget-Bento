@@ -20,7 +20,7 @@ import {
   UsersRound,
 } from "lucide-react"
 import { ThemeSwitch, inviteCode } from "./access"
-import { type State, type Draft } from "@/lib/model"
+import { type State, type Draft, type Overview as TripOverview } from "@/lib/model"
 import { bannerFiles } from "./banner"
 import {
   App,
@@ -37,7 +37,7 @@ import {
   type Tab,
 } from "./ui"
 import { Activity, Expeditions, Expenses, Itinerary, Overview, Reports, Settle } from "./views"
-import { DialogBody, TripForm } from "./dialogs"
+import { DialogBody, TripForm, DeletedTripsLink } from "./dialogs"
 
 const sections = {
   Overview: [LayoutGrid, Overview],
@@ -219,7 +219,8 @@ function Workspace() {
 }
 
 function Welcome() {
-  const { accountLink, open, profile } = useApp()
+  const { accountLink, open, profile, overview } = useApp()
+  const returning = overview.deletedTrips.length > 0 || overview.expeditions.length > 0
   const [join, set] = useState(false)
   return (
     <div className="welcome">
@@ -233,10 +234,33 @@ function Welcome() {
           Sign out
         </a>
       </div>
+      {returning && (
+        <section className="panel">
+          <div className="intro stack">
+            <DeletedTripsLink />
+            {overview.expeditions.length > 0 && (
+              <>
+                <h2>Your expeditions</h2>
+                {overview.expeditions.map((e) => (
+                  <button
+                    className="personRow"
+                    key={e.id}
+                    onClick={() => open("Edit expedition", { id: e.id })}
+                  >
+                    <Compass size={18} />
+                    <span>{e.name}</span>
+                    <b>Edit</b>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </section>
+      )}
       <div className="panel">
         <div className="cover coast" />
         <div className="intro">
-          <h1>{join ? "Join a trip" : "Plan your first trip"}</h1>
+          <h1>{join ? "Join a trip" : returning ? "Plan a trip" : "Plan your first trip"}</h1>
           <p>
             {join
               ? "Enter the single-use link shared by the trip organiser."
@@ -255,7 +279,12 @@ function Welcome() {
 type Props = { display: string; accountLink: string }
 export default function Dashboard({ display, accountLink }: Props) {
   const [avatar, setAvatar] = useState<number>()
-  const [s, setState] = useState<State | null>(null)
+  const [overview, setState] = useState<TripOverview | State>({
+    trips: [],
+    expeditions: [],
+    deletedTrips: [],
+  })
+  const s = "trip" in overview ? overview : null
   const [tab, setTab] = useState<Tab>("Overview")
   const [expeditionId, setExpeditionId] = useState<string>()
   const expedition =
@@ -298,9 +327,15 @@ export default function Dashboard({ display, accountLink }: Props) {
   }
   async function load(id = "", quiet = false) {
     const n = ++seq.current
-    const data = await api<State & { avatar?: number }>(id ? "?trip=" + encodeURIComponent(id) : "")
+    const data = await api<(State | TripOverview) & { avatar?: number }>(
+      id ? "?trip=" + encodeURIComponent(id) : "",
+    )
     if (n !== seq.current) return
-    setState(data.trip ? data : null)
+    if (id && (!("trip" in data) || data.trip.id !== id)) {
+      go("Overview")
+      setToast("The organiser deleted this trip.")
+    }
+    setState(data)
     setAvatar(data.avatar)
     if (!quiet) setLoading(false)
   }
@@ -464,7 +499,7 @@ export default function Dashboard({ display, accountLink }: Props) {
       await load(result.trip)
       if (result.code) setInvite(location.origin + "/#join=" + result.code)
       else if (cmd.action === "revoke") setInvite("")
-      else if (["join", "create"].includes(cmd.action)) go("Overview")
+      else if (["join", "create", "deleteTrip", "restoreTrip"].includes(cmd.action)) go("Overview")
       else if (cmd.action === "expedition") go("Expeditions", result.id)
       else if (cmd.action === "removeExpedition") go("Expeditions")
       else close()
@@ -475,7 +510,10 @@ export default function Dashboard({ display, accountLink }: Props) {
               expense: "Expense saved",
               budget: "Budget updated",
               expedition: "Expedition saved",
-              removeExpedition: "Expedition removed. Your trips are unchanged.",
+              removeExpedition: "Expedition deleted. Your trips are unchanged.",
+              deleteTrip: "Trip deleted. You can restore it in Deleted trips.",
+              restoreTrip: "Trip restored",
+              deleteGroup: "Itinerary updated. Expenses are unchanged.",
               payment: "Payment awaiting confirmation",
               request: "Payment requested",
               join: "Joined trip",
@@ -501,6 +539,7 @@ export default function Dashboard({ display, accountLink }: Props) {
     <App.Provider
       value={{
         s: s!,
+        overview,
         profile: s?.me ?? { id: "self", name: display || "Me", avatar },
         tab,
         expedition,

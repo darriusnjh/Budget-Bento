@@ -1037,6 +1037,9 @@ details > summary {
 .toast .text {
   color: #ffb39b;
 }
+.form > .text.red {
+  min-height: 44px;
+}
 .danger {
   background: #c33e2a;
 }

@@ -85,8 +85,9 @@ export type Expedition = Named & {
   version: number
   banner: Banner | PhotoBanner | null
 }
-export type TripSummary = Trip & { spent: number; budget: number; expedition: string | null }
-export type Overview = { trips: TripSummary[]; expeditions: Expedition[] }
+export type TripSummary = Trip & { spent: number; budget: number; expedition: string | null; version: number }
+export type DeletedTrip = Named & { deletedAt: number; version: number }
+export type Overview = { trips: TripSummary[]; expeditions: Expedition[]; deletedTrips: DeletedTrip[] }
 export type State = Overview & {
   trip: TripSummary
   me: Person & { budget: number; preferences: Preferences }

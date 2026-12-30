@@ -1,7 +1,15 @@
 "use client"
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react"
 import { BedDouble, BusFront, Camera, Ellipsis, Plane, ShoppingBag, Utensils, X } from "lucide-react"
-import { type State, type Category, type Expedition, type Person, type Trip, tripBanner } from "@/lib/model"
+import {
+  type State,
+  type Overview,
+  type Category,
+  type Expedition,
+  type Person,
+  type Trip,
+  tripBanner,
+} from "@/lib/model"
 import { isPhoto } from "@/lib/banner"
 import type { Edit } from "./banner"
 import type { Transfer } from "@/lib/ledger"
@@ -16,7 +24,11 @@ export type ModalName =
   | "My budget"
   | "New expedition"
   | "Edit expedition"
-  | "Remove expedition"
+  | "Delete expedition"
+  | "Delete trip"
+  | "Deleted trips"
+  | "Delete stop"
+  | "Delete outing"
   | "New trip"
   | "Join trip"
   | "Travellers"
@@ -44,6 +56,7 @@ export type Dialog = {
 export type Command = { action: string; photo?: Edit; [key: string]: unknown }
 export type Context = {
   s: State
+  overview: Overview
   profile: Person
   busy: boolean
   offline: boolean

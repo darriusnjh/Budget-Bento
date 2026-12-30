@@ -7,6 +7,7 @@ import {
   parties,
   personalLedger,
   today,
+  type DeletedTrip,
   type Entry,
   type Expense,
   type Expedition,
@@ -66,7 +67,10 @@ const now = () => Date.now()
 
 async function membership(db: D1Database, account: string, trip: string) {
   const member = await db
-    .prepare("SELECT id,name,budget,preferences FROM members WHERE account=? AND trip=?")
+    .prepare(
+      `SELECT m.id,m.name,m.budget,m.preferences FROM members m JOIN trips t ON t.id=m.trip
+      WHERE m.account=? AND m.trip=? AND t.deletedAt IS NULL`,
+    )
     .bind(account, trip)
     .first<Member>()
   check(member, denied)
@@ -81,10 +85,16 @@ async function entry(db: D1Database, trip: string, id: string, me: string) {
   check(e && parties(e).includes(me), denied)
   return e
 }
+// A quote or receipt upload can finish after someone deletes the selected destination.
+const activeTrip = "EXISTS(SELECT 1 FROM trips WHERE id=? AND deletedAt IS NULL)"
+const entryTarget = `${activeTrip} AND (?='' OR EXISTS(SELECT 1 FROM groups WHERE id=? AND trip=?))`
 async function update(db: D1Database, trip: string, e: Entry) {
+  const group = e.kind === "expense" ? e.draft.group : ""
   const { meta } = await db
-    .prepare("UPDATE entries SET data=?,version=version+1 WHERE trip=? AND id=? AND version=?")
-    .bind(JSON.stringify(e), trip, e.id, e.version)
+    .prepare(
+      `UPDATE entries SET data=?,version=version+1 WHERE trip=? AND id=? AND version=? AND ${entryTarget}`,
+    )
+    .bind(JSON.stringify(e), trip, e.id, e.version, trip, group, group, trip)
     .run()
   check(meta.changes, stale)
 }
@@ -98,9 +108,9 @@ async function insertPayment(db: D1Database, trip: string, e: Payment) {
   const { meta } = await db
     .prepare(
       `INSERT INTO entries(id,trip,data,version)
-    SELECT ?,?,?,1 WHERE NOT EXISTS (${matches}) ON CONFLICT(id) DO NOTHING`,
+    SELECT ?,?,?,1 WHERE ${activeTrip} AND NOT EXISTS (${matches}) ON CONFLICT(id) DO NOTHING`,
     )
-    .bind(e.id, trip, JSON.stringify(e), ...args)
+    .bind(e.id, trip, JSON.stringify(e), trip, ...args)
     .run()
   if (meta.changes) return { trip, id: e.id }
   const row = await db
@@ -126,8 +136,10 @@ async function insertPayment(db: D1Database, trip: string, e: Payment) {
 }
 async function insert(db: D1Database, trip: string, e: Expense) {
   const { meta } = await db
-    .prepare("INSERT INTO entries(id,trip,data,version) VALUES (?,?,?,1) ON CONFLICT(id) DO NOTHING")
-    .bind(e.id, trip, JSON.stringify(e))
+    .prepare(
+      `INSERT INTO entries(id,trip,data,version) SELECT ?,?,?,1 WHERE ${entryTarget} ON CONFLICT(id) DO NOTHING`,
+    )
+    .bind(e.id, trip, JSON.stringify(e), trip, e.draft.group, e.draft.group, trip)
     .run()
   if (meta.changes) return
   const prior = await entry(db, trip, e.id, e.author)
@@ -142,8 +154,8 @@ async function postRepeats(db: D1Database, account: string) {
       `
     SELECT e.trip,e.id,e.version,e.data,
       (SELECT json_group_array(c.id) FROM entries c WHERE c.trip=e.trip AND c.id GLOB e.id || '-*') AS posted
-    FROM members m JOIN entries e ON e.trip=m.trip
-    WHERE m.account=? AND json_extract(e.data,'$.draft.repeat')!='Never'`,
+    FROM members m JOIN trips t ON t.id=m.trip JOIN entries e ON e.trip=m.trip
+    WHERE m.account=? AND t.deletedAt IS NULL AND json_extract(e.data,'$.draft.repeat')!='Never'`,
     )
     .bind(account)
     .all<Row & { trip: string; posted: string }>()
@@ -171,9 +183,9 @@ async function postRepeats(db: D1Database, account: string) {
       pending.push(
         db
           .prepare(
-            "INSERT OR IGNORE INTO entries(id,trip,data,version) SELECT ?,?,?,1 FROM entries WHERE id=? AND trip=? AND version=?",
+            `INSERT OR IGNORE INTO entries(id,trip,data,version) SELECT ?,?,?,1 FROM entries WHERE id=? AND trip=? AND version=? AND ${activeTrip}`,
           )
-          .bind(id, trip, JSON.stringify(record), e.id, trip, e.version),
+          .bind(id, trip, JSON.stringify(record), e.id, trip, e.version, trip),
       )
     }
   }
@@ -205,19 +217,40 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
       COALESCE(SUM(CASE WHEN NOT COALESCE(json_extract(e.data,'$.deleted'),0)
         THEN json_extract(e.data,'$.shares."'||m.id||'"') END),0) as spent
     FROM trips t JOIN members m ON t.id=m.trip LEFT JOIN entries e ON e.trip=t.id
-    WHERE m.account=? GROUP BY t.id ORDER BY m.rowid DESC`,
+    WHERE m.account=? AND t.deletedAt IS NULL GROUP BY t.id ORDER BY m.rowid DESC`,
       )
       .bind(account)
       .all<TripSummary>()
   ).results
-  const trip = selected ? trips.find((t) => t.id === selected) : trips[0]
+  const { results: expeditions } = await db
+    .prepare(
+      "SELECT id,name,budget,banner,version,0 AS spent FROM expeditions WHERE account=? ORDER BY rowid DESC",
+    )
+    .bind(account)
+    .all<Expedition>()
+  const { results: deletedTrips } = await db
+    .prepare(
+      `
+    SELECT t.id,t.name,t.deletedAt,t.version FROM trips t JOIN members m ON m.id=t.owner AND m.trip=t.id
+    WHERE m.account=? AND t.deletedAt IS NOT NULL ORDER BY t.deletedAt DESC`,
+    )
+    .bind(account)
+    .all<DeletedTrip>()
+  let trip = selected ? trips.find((t) => t.id === selected) : trips[0]
+  // A member may still have the deleted trip open in another tab.
+  if (selected && !trip) {
+    check(
+      await db.prepare("SELECT 1 FROM members WHERE trip=? AND account=?").bind(selected, account).first(),
+      denied,
+    )
+    trip = trips[0]
+  }
   if (!trip) {
-    check(!selected, denied)
     const profile = await db
       .prepare("SELECT version FROM profiles WHERE account=?")
       .bind(account)
       .first<{ version: number }>()
-    return { trips, expeditions: [], avatar: profile?.version }
+    return { trips, expeditions, deletedTrips, avatar: profile?.version }
   }
   const id = trip.id
   const me = await membership(db, account, id)
@@ -246,18 +279,13 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
   // A shared bill can outlive access to the itinerary it was filed under.
   for (const e of mine.entries) if (e.kind === "expense" && !visible.has(e.draft.group)) e.draft.group = ""
   trip.spent = mine.spent
-  const { results: expeditions } = await db
-    .prepare(
-      "SELECT id,name,budget,banner,version,0 AS spent FROM expeditions WHERE account=? ORDER BY rowid DESC",
-    )
-    .bind(account)
-    .all<Expedition>()
   const byId = new Map(expeditions.map((e) => [e.id, e]))
   for (const t of trips) {
     const expedition = t.expedition && byId.get(t.expedition)
     if (expedition) expedition.spent += t.spent
   }
   return {
+    deletedTrips,
     expeditions,
     trips,
     trip,
@@ -306,7 +334,7 @@ export async function bannerKey(
     : db
         .prepare(
           `SELECT 1 FROM members m JOIN trips t ON t.id=m.trip
-        WHERE m.trip=? AND m.account=? AND t.banner=? AND (?=0 OR t.owner=m.id)`,
+        WHERE m.trip=? AND m.account=? AND t.deletedAt IS NULL AND t.banner=? AND (?=0 OR t.owner=m.id)`,
         )
         .bind(trip, account, ref, Number(original))
   check(await visible.first(), denied)
@@ -403,7 +431,7 @@ export async function mutate(
       : await db
           .prepare(
             `SELECT t.owner,t.banner FROM trips t JOIN members m ON t.owner=m.id AND t.id=m.trip
-        WHERE t.id=? AND m.account=?`,
+        WHERE t.id=? AND m.account=? AND t.deletedAt IS NULL`,
           )
           .bind(trip, account)
           .first<{ owner: string; banner: string | null }>()
@@ -431,7 +459,7 @@ export async function mutate(
         : [
             db
               .prepare(
-                "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=? WHERE id=? AND owner=? AND banner IS ?",
+                "UPDATE trips SET name=?,start=?,end=?,currency=?,banner=?,version=version+1 WHERE id=? AND owner=? AND banner IS ? AND deletedAt IS NULL",
               )
               .bind(name, start, end, currency, next, trip, current.owner, current.banner),
           ]
@@ -443,7 +471,9 @@ export async function mutate(
   if (action === "join") {
     const code = uuid.parse(data.code)
     const invite = await db
-      .prepare("SELECT id,trip FROM members WHERE invite=? AND expires>?")
+      .prepare(
+        "SELECT m.id,m.trip FROM members m JOIN trips t ON t.id=m.trip WHERE m.invite=? AND m.expires>? AND t.deletedAt IS NULL",
+      )
       .bind(code, now())
       .first<{ id: string; trip: string }>()
     check(invite, "This invite is invalid or expired.")
@@ -451,7 +481,7 @@ export async function mutate(
     const claim = db
       .prepare(
         `UPDATE members SET account=?,name=?,budget=?,expedition=?,invite=NULL,expires=NULL
-      WHERE trip=? AND invite=? AND expires>? AND account IS NULL AND NOT EXISTS(SELECT 1 FROM members WHERE trip=? AND account=?)`,
+      WHERE trip=? AND invite=? AND expires>? AND account IS NULL AND EXISTS(SELECT 1 FROM trips WHERE id=members.trip AND deletedAt IS NULL) AND NOT EXISTS(SELECT 1 FROM members WHERE trip=? AND account=?)`,
       )
       .bind(
         account,
@@ -468,45 +498,58 @@ export async function mutate(
     check(write.meta.changes, "Invite already used or you are already a member.")
     return { trip }
   }
-  const trip = uuid.parse(data.trip)
-  const me = await membership(db, account, trip)
-  const by = me.id
-  if (data.expectedMember !== undefined)
-    check(data.expectedMember === by, "Account changed. Return to the original account.")
-  const isOwner = async () =>
-    check(await db.prepare("SELECT 1 FROM trips WHERE id=? AND owner=?").bind(trip, by).first(), denied)
-  const people = async () =>
-    (
-      await db
-        .prepare("SELECT id FROM members WHERE trip=? AND account IS NOT NULL")
-        .bind(trip)
-        .all<{ id: string }>()
-    ).results.map((m) => m.id)
-  if (action === "invite") {
-    await isOwner()
-    const code = crypto.randomUUID()
-    const { meta } = await db
+  if (action === "deleteTrip" || action === "restoreTrip") {
+    const deleting = action === "deleteTrip"
+    const key = uuid.parse(deleting ? data.trip : data.id)
+    const version = z.number().int().positive().parse(data.version)
+    const owner = await db
       .prepare(
-        `INSERT INTO members(id,trip,name,budget,invite,expires)
-      SELECT ?,?,'',0,?,? WHERE (SELECT count(*) FROM members WHERE trip=? AND (account IS NOT NULL OR expires>?))<?`,
+        `
+      SELECT t.owner FROM trips t JOIN members m ON m.trip=t.id AND m.id=t.owner
+      WHERE m.account=? AND t.id=?`,
       )
-      .bind(id, trip, code, now() + 7 * 86400000, trip, now(), limit)
-      .run()
+      .bind(account, key)
+      .first<{ owner: string }>()
     check(
-      meta.changes,
-      "Up to " + limit + " travellers including pending invites. Revoke a link to free a place.",
+      owner && (!deleting || data.expectedMember === undefined || data.expectedMember === owner.owner),
+      denied,
     )
-    return { trip, id, code }
+    const match = "id=? AND owner=? AND version=? AND deletedAt IS " + (deleting ? "NULL" : "NOT NULL")
+    const args = [key, owner.owner, version]
+    // Only a current confirmation can invalidate invitations and refresh linked budgets.
+    const writes = [
+      db
+        .prepare(
+          `UPDATE expeditions SET version=version+1
+      WHERE id IN (SELECT expedition FROM members WHERE trip=?)
+      AND EXISTS(SELECT 1 FROM trips WHERE ${match})`,
+        )
+        .bind(key, ...args),
+    ]
+    if (deleting)
+      writes.push(
+        db
+          .prepare(
+            `DELETE FROM members WHERE trip=? AND account IS NULL
+      AND EXISTS(SELECT 1 FROM trips WHERE ${match})`,
+          )
+          .bind(key, ...args),
+      )
+    writes.push(
+      db
+        .prepare(`UPDATE trips SET deletedAt=?,version=version+1 WHERE ${match}`)
+        .bind(deleting ? now() : null, ...args),
+    )
+    const saved = await db.batch(writes)
+    check(saved.at(-1)?.meta.changes, stale)
+    return { trip: deleting ? "" : key }
   }
-  if (action === "revoke") {
-    await isOwner()
-    await db
-      .prepare("DELETE FROM members WHERE trip=? AND id=? AND account IS NULL")
-      .bind(trip, uuid.parse(data.id))
-      .run()
-    return { trip }
-  }
-  if (action === "expedition" || action === "removeExpedition") {
+  const managingExpedition = action === "expedition" || action === "removeExpedition"
+  const trip = managingExpedition && data.trip === undefined ? "" : uuid.parse(data.trip)
+  const me = trip ? await membership(db, account, trip) : null
+  if (data.expectedMember !== undefined)
+    check(data.expectedMember === me?.id, "Account changed. Return to the original account.")
+  if (managingExpedition) {
     const creating = action === "expedition" && data.id === undefined
     const key = creating ? id : uuid.parse(data.id)
     const version = creating ? 1 : z.number().int().parse(data.version)
@@ -533,7 +576,8 @@ export async function mutate(
     const ids = JSON.stringify(selected)
     const { results } = await db
       .prepare(
-        "SELECT trip,expedition FROM members WHERE account=? AND trip IN (SELECT value FROM json_each(?))",
+        `SELECT m.trip,m.expedition FROM members m JOIN trips t ON m.trip=t.id
+          WHERE m.account=? AND t.deletedAt IS NULL AND m.trip IN (SELECT value FROM json_each(?))`,
       )
       .bind(account, ids)
       .all<{ trip: string; expedition: string | null }>()
@@ -561,6 +605,7 @@ export async function mutate(
       WITH chosen AS (SELECT value FROM json_each(?))
       UPDATE members SET expedition=CASE WHEN trip IN chosen THEN ? END
       WHERE account=? AND (expedition=? OR trip IN chosen)
+        AND EXISTS(SELECT 1 FROM trips WHERE id=members.trip AND deletedAt IS NULL)
         AND EXISTS(SELECT 1 FROM expeditions WHERE id=? AND account=? AND version=?)`,
         )
         .bind(ids, key, account, key, key, account, version)
@@ -582,6 +627,42 @@ export async function mutate(
     })
     return { trip, id: key }
   }
+  check(me, denied)
+  const by = me.id
+  const isOwner = async () =>
+    check(await db.prepare("SELECT 1 FROM trips WHERE id=? AND owner=?").bind(trip, by).first(), denied)
+  const people = async () =>
+    (
+      await db
+        .prepare("SELECT id FROM members WHERE trip=? AND account IS NOT NULL")
+        .bind(trip)
+        .all<{ id: string }>()
+    ).results.map((m) => m.id)
+  if (action === "invite") {
+    await isOwner()
+    const code = crypto.randomUUID()
+    const { meta } = await db
+      .prepare(
+        `INSERT INTO members(id,trip,name,budget,invite,expires)
+      SELECT ?,?,'',0,?,? WHERE ${activeTrip}
+      AND (SELECT count(*) FROM members WHERE trip=? AND (account IS NOT NULL OR expires>?))<?`,
+      )
+      .bind(id, trip, code, now() + 7 * 86400000, trip, trip, now(), limit)
+      .run()
+    check(
+      meta.changes,
+      "Up to " + limit + " travellers including pending invites. Revoke a link to free a place.",
+    )
+    return { trip, id, code }
+  }
+  if (action === "revoke") {
+    await isOwner()
+    await db
+      .prepare("DELETE FROM members WHERE trip=? AND id=? AND account IS NULL")
+      .bind(trip, uuid.parse(data.id))
+      .run()
+    return { trip }
+  }
   if (action === "budget") {
     await db.prepare("UPDATE members SET budget=? WHERE id=?").bind(budget(data.budget), by).run()
     return { trip }
@@ -596,6 +677,27 @@ export async function mutate(
       denied,
     )
     await db.prepare("UPDATE members SET preferences=? WHERE id=?").bind(JSON.stringify(prefs), by).run()
+    return { trip }
+  }
+  if (action === "deleteGroup") {
+    const group = (await visibleGroups(db, trip, by)).find((g) => g.id === data.id)
+    check(group && group.creator === by, denied)
+    check(data.version === group.version, stale)
+    const guard = `${activeTrip} AND EXISTS(SELECT 1 FROM groups WHERE trip=? AND id=? AND version=?)`
+    const args = [trip, group.id, group.id, trip, trip, group.id, group.version]
+    // Clear grouping even on deleted or recurring bills. The split and its audience stay intact.
+    const [, removed] = await db.batch([
+      db
+        .prepare(
+          `UPDATE entries SET data=json_set(data,'$.draft.group',''),version=version+1
+        WHERE trip=? AND json_extract(data,'$.draft.group') IN (
+          SELECT id FROM groups WHERE trip=entries.trip AND (id=? OR parent=?))
+        AND ${guard}`,
+        )
+        .bind(...args),
+      db.prepare(`DELETE FROM groups WHERE trip=? AND (id=? OR parent=?) AND ${guard}`).bind(...args),
+    ])
+    check(removed.meta.changes, stale)
     return { trip }
   }
   if (action === "group") {
@@ -620,16 +722,23 @@ export async function mutate(
       check(group && group.creator === by && group.parent === parent, denied)
       check(group.version === data.version && data.audience !== undefined, stale)
       const { meta } = await db
-        .prepare("UPDATE groups SET name=?,audience=?,version=version+1 WHERE id=? AND trip=? AND version=?")
-        .bind(label, access, group.id, trip, group.version)
+        .prepare(
+          `UPDATE groups SET name=?,audience=?,version=version+1 WHERE id=? AND trip=? AND version=? AND ${activeTrip}`,
+        )
+        .bind(label, access, group.id, trip, group.version, trip)
         .run()
       check(meta.changes, stale)
       return { trip, id: group.id }
     }
-    await db
-      .prepare("INSERT INTO groups(id,trip,parent,name,creator,audience) VALUES(?,?,?,?,?,?)")
-      .bind(id, trip, parent, label, by, access)
+    const { meta } = await db
+      .prepare(
+        `INSERT INTO groups(id,trip,parent,name,creator,audience)
+        SELECT ?,?,?,?,?,? WHERE ${activeTrip}
+        AND (?='' OR EXISTS(SELECT 1 FROM groups WHERE id=? AND trip=? AND version=?))`,
+      )
+      .bind(id, trip, parent, label, by, access, trip, parent, parent, trip, stop?.version ?? 0)
       .run()
+    check(meta.changes, stale)
     return { trip, id }
   }
   const time = now()
@@ -803,7 +912,7 @@ export async function avatarKey(db: D1Database, account: string, trip: string, m
       ? db.prepare("SELECT photo FROM profiles WHERE account=?").bind(account)
       : db
           .prepare(
-            `SELECT p.photo FROM members me
+            `SELECT p.photo FROM members me JOIN trips t ON t.id=me.trip AND t.deletedAt IS NULL
       JOIN members other ON other.trip=me.trip JOIN profiles p ON p.account=other.account
       WHERE me.account=? AND me.trip=? AND other.id=?`,
           )
