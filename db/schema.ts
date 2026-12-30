@@ -59,6 +59,10 @@ export const groups = sqliteTable(
   (t) => [index("trip_groups").on(t.trip)],
 )
 
+export const guideDismissals = sqliteTable("guideDismissals", {
+  account: text().primaryKey(),
+})
+
 export const profiles = sqliteTable("profiles", {
   account: text().primaryKey(),
   photo: text().notNull(),

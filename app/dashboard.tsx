@@ -20,6 +20,7 @@ import {
   UsersRound,
 } from "lucide-react"
 import { ThemeSwitch, inviteCode } from "./access"
+import { HelpLink, QuickTour } from "./guide"
 import { type State, type Draft, type Overview as TripOverview } from "@/lib/model"
 import { bannerFiles } from "./banner"
 import {
@@ -86,6 +87,7 @@ function Nav() {
             Trip settings
           </button>
         )}
+        <HelpLink />
       </nav>
       <div className="lower">
         <nav>
@@ -260,7 +262,10 @@ function Welcome() {
       <div className="panel">
         <div className="cover coast" />
         <div className="intro">
-          <h1>{join ? "Join a trip" : returning ? "Plan a trip" : "Plan your first trip"}</h1>
+          <div className="between">
+            <h1>{join ? "Join a trip" : returning ? "Plan a trip" : "Plan your first trip"}</h1>
+            <HelpLink />
+          </div>
           <p>
             {join
               ? "Enter the single-use link shared by the trip organiser."
@@ -293,6 +298,7 @@ export default function Dashboard({ display, accountLink }: Props) {
   const [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [guide, setGuide] = useState(false)
   const [error, setError] = useState(""),
     [toast, setToast] = useState(""),
     [invite, setInvite] = useState("")
@@ -325,6 +331,16 @@ export default function Dashboard({ display, accountLink }: Props) {
     requestId.current = crypto.randomUUID()
     setDialog({ title, ...params })
   }
+  function dismissGuide() {
+    setGuide(false)
+    if (s) return
+    api("", {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "application/json", "X-Bento": "1" },
+      body: JSON.stringify({ action: "dismissGuide" }),
+    }).catch(() => setToast("Couldn’t save your preference. The tour may appear again next time."))
+  }
   async function load(id = "", quiet = false) {
     const n = ++seq.current
     const data = await api<(State | TripOverview) & { avatar?: number }>(
@@ -335,6 +351,7 @@ export default function Dashboard({ display, accountLink }: Props) {
       go("Overview")
       setToast("The organiser deleted this trip.")
     }
+    if (data.showGuide) setGuide(true)
     setState(data)
     setAvatar(data.avatar)
     if (!quiet) setLoading(false)
@@ -578,6 +595,7 @@ export default function Dashboard({ display, accountLink }: Props) {
       ) : (
         <Welcome />
       )}
+      {guide && !dialog && !loading && !busy && <QuickTour close={dismissGuide} joined={!!s} />}
       {dialog && !loading && (
         <Modal key={dialog.title} title={dialog.title} close={close} busy={busy} error={error}>
           {dialog.title === "Menu" ? <Nav /> : <DialogBody dialog={dialog} />}

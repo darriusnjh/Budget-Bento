@@ -4,6 +4,12 @@ A shared travel ledger with a personal SGD budget for each traveller. The [hoste
 
 ![Mount Fuji and a pagoda in spring](public/japan.webp)
 
+## Help and first sign-in
+
+[Budget Bento Help](https://budget-bento.darriusssss.chatgpt.site/help) is a shareable guide with no account or trip information. Open **Help** beside the first-trip heading, in the desktop sidebar or under **More** on a phone. Choose **Replay quick tour** to go through the five steps at any time.
+
+The first tour appears after sign-in. **Skip**, **Get started**, the close button and Escape all dismiss it for your account. Invitations open the join form first. After joining, the first step explains your private budget. Dismissing the tour or replaying it never creates sample records.
+
 ## Start a trip
 
 1. Sign in with ChatGPT. The public page shows the app logo, a short introduction and a sign-in button. If you open an invitation first, complete sign-in in the same tab to continue joining.
@@ -76,10 +82,11 @@ node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_free_mariko_yashida.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_lethal_mephistopheles.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0004_nervous_hellcat.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0005_secret_shocker.sql
 npm run dev
 ```
 
-The five migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
+The six migration commands together are for a **new local database only**. On an existing database apply only the outstanding migrations once each in order. The local preview simulates one sign-in on loopback. Its data is separate from production. Never expose a raw Worker that accepts unsigned identity headers from visitors. Deploy through Sites or provide an equivalent trusted identity gateway first.
 
 ## Tests and deployment
 

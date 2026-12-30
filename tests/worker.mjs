@@ -41,6 +41,25 @@ try {
   assert.match(signedOut, /Budget Bento/)
   assert.doesNotMatch(signedOut, /sign-in-dinner|signInArt|<picture\b|<img[^>]+\.webp/)
   assert.doesNotMatch(signedOut, /Sample trip|Japan in Bloom|Add expense|Ichiran Ramen/)
+  const help = await call(null, "/help")
+  assert.equal(help.status, 200)
+  const guide = await help.text()
+  for (const part of [
+    "Budget Bento Help",
+    "Replay quick tour",
+    "Create invite link",
+    "Expeditions",
+    "Add stop",
+    "Split between",
+    "My rate",
+    "Scan receipt",
+    "Auto settle",
+    "Export CSV",
+    "Deleted trips",
+  ])
+    assert.ok(guide.includes(part), part)
+  assert.doesNotMatch(guide, /oai-authenticated-user|@example\.test/)
+  assert.equal((await call(null, "/api", { action: "dismissGuide" })).status, 401)
   assert.equal((await call(null)).status, 401)
   assert.equal((await call(null, "/api", { action: "create" })).status, 401)
   assert.equal(
@@ -54,6 +73,10 @@ try {
     assert.match(res.headers.get("cache-control"), /no-store/)
     return data
   }
+  assert.equal((await json("anne")).showGuide, true)
+  await json("anne", { action: "dismissGuide" })
+  assert.equal((await json("anne")).showGuide, false)
+  assert.equal((await json("bob")).showGuide, true)
   const { trip } = await json("anne", {
     action: "create",
     name: "Lisbon",
@@ -68,6 +91,9 @@ try {
     const { code } = await json("anne", { action: "invite", trip })
     await json(name, { action: "join", code, budget: "300", display: name })
   }
+  const signedInHelp = await (await call("anne", "/help")).text()
+  assert.doesNotMatch(signedInHelp, /Lisbon|@example\.test/)
+  assert.ok(!(await json("bob")).showGuide)
   const a = (await json("anne")).me.id,
     b = (await json("bob")).me.id
   const avatar = "/api?avatar=self",
@@ -309,7 +335,7 @@ try {
   for (const link of [url, tripPhoto, sharedAvatar]) assert.equal((await call("bob", link)).status, 200)
   assert.equal((await call("cara", url)).status, 400)
   console.log(
-    "Worker checks passed: split edits, receipt access changes, comment privacy, itinerary deletion, trip recovery, private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
+    "Worker checks passed: Help page, tour preferences, split edits, receipt access changes, comment privacy, itinerary deletion, trip recovery, private expeditions, anonymous and cross-site denial, three identities, D1, R2, sign-in, private pictures, custom banners, itinerary, splits, visibility and settlement.",
   )
 } finally {
   await worker.dispose()

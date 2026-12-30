@@ -83,6 +83,30 @@ async function setup() {
   const post = (data = {}, who = "owner") => send(who, "expense", { draft: { ...draft, ...data } })
   return { db, trip, send, view, code, a, b, c, draft, post }
 }
+test("the quick tour is offered once per new account, independently of the device or any trip", async () => {
+  const db = database()
+  assert.equal((await snapshot(db, "new")).showGuide, true)
+  assert.equal((await snapshot(db, "new")).showGuide, true)
+  await mutate(db, "new", { action: "dismissGuide", account: "other" })
+  await mutate(db, "new", { action: "dismissGuide" })
+  const state = await snapshot(db, "new")
+  assert.equal(state.showGuide, false)
+  assert.deepEqual(state.trips, [])
+  assert.deepEqual(state.expeditions, [])
+  assert.equal((await snapshot(db, "other")).showGuide, true)
+  assert.doesNotMatch(JSON.stringify(state), /"new"/)
+})
+
+test("the tour does not restart for existing members, even when the organiser deletes their last trip", async () => {
+  const { db, send } = await setup()
+  assert.ok(!(await snapshot(db, "owner")).showGuide)
+  assert.ok(!(await snapshot(db, "second")).showGuide)
+  await send("owner", "deleteTrip", { version: 1 })
+  assert.equal((await snapshot(db, "owner")).showGuide, false)
+  assert.equal((await snapshot(db, "second")).showGuide, false)
+  assert.equal((await snapshot(db, "new")).showGuide, true)
+})
+
 test("trip admission requires a single-use invite and private budgets stay personal", async () => {
   const { db, trip, send, view, code } = await setup()
   assert.deepEqual((await snapshot(db, "stranger")).trips, [])

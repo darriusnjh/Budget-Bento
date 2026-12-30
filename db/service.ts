@@ -247,10 +247,16 @@ export async function snapshot(db: D1Database, account: string, selected?: strin
   }
   if (!trip) {
     const profile = await db
-      .prepare("SELECT version FROM profiles WHERE account=?")
-      .bind(account)
-      .first<{ version: number }>()
-    return { trips, expeditions, deletedTrips, avatar: profile?.version }
+      .prepare(
+        `SELECT
+        (SELECT version FROM profiles WHERE account=?) AS avatar,
+        NOT EXISTS(SELECT 1 FROM members WHERE account=?)
+        AND NOT EXISTS(SELECT 1 FROM guideDismissals WHERE account=?) AS newUser`,
+      )
+      .bind(account, account, account)
+      .first<{ avatar: number | null; newUser: number }>()
+    const showGuide = !!profile?.newUser && !profile.avatar && !expeditions.length
+    return { trips, expeditions, deletedTrips, avatar: profile?.avatar ?? undefined, showGuide }
   }
   const id = trip.id
   const me = await membership(db, account, id)
@@ -383,6 +389,10 @@ export async function mutate(
       ? uuid.parse(data.requestId)
       : crypto.randomUUID()
   check(!files || action === "create" || action === "settings" || action === "expedition", denied)
+  if (action === "dismissGuide") {
+    await db.prepare("INSERT OR IGNORE INTO guideDismissals(account) VALUES(?)").bind(account).run()
+    return { trip: "" }
+  }
   async function saveBanner(prior: string | null, save: (next: string | null) => Promise<void>) {
     const banner = z.enum(banners).nullable().optional().parse(data.banner)
     if (data.expectedBanner !== undefined || (isPhoto(prior) && (files || banner !== undefined)))
